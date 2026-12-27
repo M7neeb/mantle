@@ -1,6 +1,6 @@
 import type { Ears, SoundName } from '../game/game';
 
-/** Recorded sounds and how loud they sit in the mix. Until one has arrived, or if it never does, a made-up one takes its place. */
+/** The sound files and how loud they sit in the mix. Until one has arrived, or if it never does, a made-up one takes its place. */
 const FILES: Record<SoundName | 'laser' | 'freeze' | 'paint', number> = { boom: 1, hit: 0.7, nuke: 0.95, crack: 0.9, quake: 0.9, launch: 0.5, splash: 0.8, chime: 0.55, nova: 1, swallow: 1, zap: 0.5, whoosh: 0.7, shield: 0.6, saucer: 0.7, storm: 0.75, laser: 0.6, freeze: 0.6, paint: 0.5 };
 /** The made-up sound to use instead. */
 const LIKE: Partial<Record<SoundName, SoundName>> = { hit: 'boom', nuke: 'boom', quake: 'crack', shield: 'zap', saucer: 'swallow', storm: 'whoosh' };
