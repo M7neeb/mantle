@@ -103,9 +103,9 @@ void main() {
 }
 
 /** Lines between countries. They follow the ground up and down, craters included. */
-export function borderLines(earth: EarthData): THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial> {
+export function borderLines(earth: EarthData, lines = earth.borders): THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial> {
   const pos: number[] = [];
-  for (const line of earth.borders) {
+  for (const line of lines) {
     let was: V3 | undefined;
     for (let i = 0; i < line.length; i += 2) {
       const p = placeAt(line[i] / 100, line[i + 1] / 100);

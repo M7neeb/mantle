@@ -15,11 +15,16 @@ import { ball, planetLook, type LightUniforms } from './planet';
 import { Wreck } from './shatter';
 import { Painter, seaLevel, sizes, Surface } from './surface';
 
-interface Visual { group: THREE.Group; looks: THREE.ShaderMaterial[]; body?: THREE.Mesh; clouds?: THREE.Mesh; air?: THREE.Mesh; ring?: THREE.Mesh; surface?: Surface; level: number; belts: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>[]; dome?: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; borders?: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial> }
+interface Visual { group: THREE.Group; looks: THREE.ShaderMaterial[]; body?: THREE.Mesh; clouds?: THREE.Mesh; air?: THREE.Mesh; ring?: THREE.Mesh; surface?: Surface; level: number; belts: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>[]; dome?: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; borders?: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial>; inner?: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial> }
+export type Tint = 'auto' | 'none' | 'density' | 'lost' | 'ill' | 'income';
+const HUES: Record<string, V3> = { ill: [0.75, 0.05, 0.03], lost: [0.85, 0.24, 0.03], density: [0.55, 0.1, 0.5], income: [0.08, 0.42, 0.2] };
 export interface Hit { body: Body; local: V3; world: V3; away: number }
 
 const AIR: Record<Biome, V3> = { earth: [0.24, 0.54, 1], desert: [0.95, 0.6, 0.36], ice: [0.5, 0.78, 1], lava: [0.9, 0.36, 0.14], bare: [0.6, 0.7, 0.9] };
 const BIOMES: Biome[] = ['earth', 'desert', 'ice', 'lava', 'bare'];
+/** The dead of the cities that were hit, by country. */
+export function struck(b: Body): Map<number, number> { const m = new Map<number, number>(); for (const s of b.strikes) { const c = atlas.earth?.cities[s.city]?.country; if (c) m.set(c, (m.get(c) ?? 0) + s.dead); } return m; }
+
 /** How long a hurricane lasts in seconds, and how fast a tsunami runs in radians a second. */
 export const STORM = 40, WAVE = 0.17;
 /** Hurricanes drift west and away from the equator. */
@@ -43,7 +48,9 @@ export class Stage {
   shake = 0;
   flash = 0;
   /** What the map of the Earth shows. */
-  layers = { borders: true, names: true, noon: false };
+  layers = { borders: true, names: true, noon: false, tint: 'auto' as Tint };
+  /** One row: a value to colour each country by, and the share of its people that a disease took. */
+  readonly facts = new THREE.DataTexture(new Uint8Array(256 * 4), 256, 1, THREE.RGBAFormat);
   /** Number of the country that is lit up. */
   chosen = 0;
   /** A place on the globe in view that the camera stays above. */
@@ -67,6 +74,7 @@ export class Stage {
   private orbits = new THREE.Group();
   readonly path: THREE.Line;
   private composer: EffectComposer;
+  private view!: RenderPass;
   private bloom: UnrealBloomPass;
   private busy = false;
   private asked = 0;
@@ -100,7 +108,8 @@ export class Stage {
     this.path.visible = false; this.path.frustumCulled = false;
     this.scene.add(this.rocks, this.path, this.visitors);
     this.composer = new EffectComposer(this.gl, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: soft ? 0 : quality.phone ? 2 : 4 }));
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.view = new RenderPass(this.scene, this.camera);
+    this.composer.addPass(this.view);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.2, 0.55, 0.95);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
@@ -118,7 +127,7 @@ export class Stage {
     this.wreck.update(1);
     const gas = gasLook(), star = starLook(), rest = [looks.ground, looks.clouds, looks.air, gas, star.face, star.flames, holeLook(this.steps), ringLook(), shieldLook()].map((m) => { const o = new THREE.Mesh(this.balls[2], m); o.scale.setScalar(1e-4); o.frustumCulled = false; return o; });
     this.camera.position.set(0, 0, 5); this.camera.updateMatrixWorld();
-    const small = (['rocks', 'satellites', 'mirrors'] as const).map((kind) => beltMesh({ kind, r: 1e-4, wide: 0, count: 2, seed: 1 }, 1)), lines = borderLines({ countries: [], cities: [], borders: [[0, 0, 1, 1]] });
+    const small = (['rocks', 'satellites', 'mirrors'] as const).map((kind) => beltMesh({ kind, r: 1e-4, wide: 0, count: 2, seed: 1 }, 1)), lines = borderLines({ countries: [], cities: [], borders: [[0, 0, 1, 1]], inner: [] });
     lines.scale.setScalar(1e-4); lines.material.uniforms.mapA.value = s.maps.textures[0]; rest.push(...small, lines as unknown as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>);
     this.visitors.count = 1; this.visitors.setMatrixAt(0, new THREE.Matrix4().makeScale(1e-4, 1e-4, 1e-4));
     this.scene.add(this.wreck.mesh, ...rest); this.effects.show(true); this.rocks.count = 1; this.path.visible = true;
@@ -195,7 +204,7 @@ export class Stage {
     } else {
       const m = holeLook(this.steps); v.looks = [m]; v.body = new THREE.Mesh(this.balls[2], m); v.body.renderOrder = 1; group.add(v.body);
     }
-    if (b.real === 'earth' && atlas.earth && v.surface) { v.borders = borderLines(atlas.earth); group.add(v.borders); }
+    if (b.real === 'earth' && atlas.earth && v.surface) { v.borders = borderLines(atlas.earth); v.inner = borderLines(atlas.earth, atlas.earth.inner); group.add(v.borders, v.inner); }
     if (b.kind === 'rock' || b.kind === 'gas') { const m = ringLook(); v.looks.push(m); v.ring = new THREE.Mesh(this.flat, m); v.ring.renderOrder = 2; group.add(v.ring); }
     this.scene.add(group);
     this.visuals.set(b.id, v);
@@ -205,7 +214,7 @@ export class Stage {
   private drop(id: number, v: Visual): void {
     this.scene.remove(v.group);
     for (const m of v.looks) m.dispose();
-    for (const o of [...v.belts, v.borders]) if (o) { this.scene.remove(o); o.geometry.dispose(); o.material.dispose(); }
+    for (const o of [...v.belts, v.borders, v.inner]) if (o) { this.scene.remove(o); o.geometry.dispose(); o.material.dispose(); }
     v.surface?.dispose();
     this.visuals.delete(id);
   }
@@ -425,12 +434,14 @@ export class Stage {
       const chart = atlas.get(b.real);
       u.cap.value = chart?.cap ?? null; u.photo.value = chart?.photo ?? null; u.real.value = chart?.cap ? 1 : 0; u.wide.value = chart?.wide ?? 1; u.ids.value = atlas.ids ?? null;
       u.chosen.value = b.real === 'earth' && b.id === this.focus && atlas.ids ? this.chosen : 0; u.noon.value = b.id === this.focus ? this.noon : 0;
+      const tint = this.tint(b); u.facts.value = this.facts; u.tone.value = b.real === 'earth' && atlas.ids && b.id === this.focus ? (tint === 'none' ? 1 : 2) : 0; u.hue.value.set(...(HUES[tint] ?? [0, 0, 0]));
       u.dye.value.set(...(b.dye ?? [0, 0, 0]), b.dye ? 1 : 0); u.brine.value.set(...(b.sea ?? [0, 0, 0]), b.sea ? 1 : 0);
       for (let i = 0; i < 3; i++) {
         const o = b.storms[b.storms.length - 1 - i], w = b.waves[b.waves.length - 1 - i], old = o ? now - o.time : -1, run = w ? (now - w.time) * WAVE : -1;
         if (o && old >= 0 && old < STORM) u.storm.value[i].set(...stormAt(o, now), clamp(old / 2.5) * clamp((STORM - old) / 5)); else u.storm.value[i].w = 0;
         if (w && run >= 0 && run < 1.5) u.swell.value[i].set(...w.at, Math.max(0.001, run)); else u.swell.value[i].w = 0;
       }
+      if (v.inner) { v.inner.visible = this.layers.borders && tall > 700; const l = v.inner.material.uniforms; l.mapA.value = s.maps.textures[0]; l.sea.value = u.sea.value; l.strong.value = clamp((tall - 700) / 900) * 0.26; l.eye.value.copy(u.eye.value); }
       if (v.borders) {
         v.borders.visible = this.layers.borders && tall > 60; const l = v.borders.material.uniforms;
         l.mapA.value = s.maps.textures[0]; l.sea.value = u.sea.value; l.strong.value = clamp((tall - 60) / 500) * 0.55; l.eye.value.copy(u.eye.value);
@@ -443,6 +454,17 @@ export class Stage {
       (u.scars.value as THREE.Vector4[]).forEach((s, i) => { const o = b.scars[b.scars.length - 1 - i], age = o ? now - o.time : 999; if (o && age >= 0) s.set(o.at[0] * o.size, o.at[1] * o.size, o.at[2] * o.size, Math.max(0, 1 - age / 90)); else s.w = 0; });
     } else if (b.kind === 'star') { for (const m of v.looks) { m.uniforms.tint.value.set(...b.tint); m.uniforms.fury.value = b.scars.reduce((s, o) => s + o.size * Math.exp(-Math.abs(now - o.time) / 2.5), 0); } }
     else { u.fed.value = b.scars.reduce((s, o) => s + o.size * Math.exp(-Math.abs(now - o.time) / 5), 0); (u.turn.value as THREE.Matrix3).setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(v.group.quaternion)); }
+  }
+
+  /** What the countries are coloured by. A disease shows by itself. */
+  tint(b: Body): Tint { return this.layers.tint === 'auto' ? (b.outbreak ? 'ill' : 'none') : this.layers.tint; }
+  private colour(b: Body, now: Float64Array): void {
+    const d = this.facts.image.data as Uint8Array, tint = this.tint(b), o = b.outbreak;
+    for (const c of atlas.earth!.countries) {
+      const v = tint === 'ill' ? (o ? Math.max((o.ill[c.id] / Math.max(1e-6, 1 - o.dead[c.id])) ** 0.35, o.dead[c.id]) : 0) : tint === 'lost' ? 1 - now[c.id] / Math.max(1, c.people) : tint === 'density' ? Math.log10(1 + now[c.id] / Math.max(1, c.area)) / 3 : tint === 'income' ? clamp((c.income ?? 0) / 60000) ** 0.6 : 0;
+      d[c.id * 4] = clamp(v) * 255; d[c.id * 4 + 1] = (o?.dead[c.id] ?? 0) * 255;
+    }
+    this.facts.needsUpdate = true;
   }
 
   /** Belts, shields and rings that a body has beside itself. */
@@ -500,7 +522,7 @@ export class Stage {
     this.asked++;
     try {
       const s = b && this.surface(b.id);
-      if (s) { const r = await this.painter.survey(s); s.cover = r.cover; s.towns = r.towns; if (b.real === 'earth' && atlas.census) { s.left = await this.painter.census(s, b); s.people = atlas.census.count(s.left); } }
+      if (s) { const r = await this.painter.survey(s); s.cover = r.cover; s.towns = r.towns; if (b.real === 'earth' && atlas.census) { s.left = await this.painter.census(s, b); s.people = atlas.census.count(s.left, b.outbreak?.dead, struck(b)); if (b.id === this.focus) this.colour(b, s.people); } }
     } finally { setTimeout(() => { this.busy = false; }, 120); }
   }
 
@@ -567,6 +589,15 @@ export class Stage {
     this.steady(real);
   }
 
+  /** Draws something else than space, with the same finish. */
+  show(scene: THREE.Scene, camera: THREE.Camera, real: number, glare: number): void {
+    this.view.scene = scene; this.view.camera = camera; this.gl.toneMappingExposure = glare;
+    this.composer.render(real);
+    this.view.scene = this.scene; this.view.camera = this.camera; this.gl.toneMappingExposure = 1.05;
+    this.steady(real);
+  }
+  get screen(): [number, number] { return this.size; }
+
   /** Fewer pixels when the picture gets slow, more when there is room. */
   private steady(real: number): void {
     if (document.hidden || real > 0.25 || quality.octaves < 3) return;
@@ -577,8 +608,8 @@ export class Stage {
   }
 
   /** A picture of what is on the screen now. */
-  shot(width?: number): Promise<Blob | null> {
-    this.composer.render(0);
+  shot(width?: number, draw = () => this.composer.render(0)): Promise<Blob | null> {
+    draw();
     if (!width) return new Promise((done) => this.canvas.toBlob(done, 'image/png'));
     const c = document.createElement('canvas'), k = this.canvas.width / this.canvas.height;
     c.width = width; c.height = Math.round((width * 10) / 16);

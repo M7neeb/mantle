@@ -74,6 +74,9 @@
     </ul>
   {:else}<p class="none">Nothing saved yet. The game also remembers where you stopped.</p>{/if}
 
+  <h2 class="wide">About</h2>
+  <p class="keys">Mantle is fiction, made for fun and to learn from. Countries, cities, populations and the strength of the bombs are real. What happens to them is an estimate, and only happens here. The maps come from NASA, Natural Earth, the World Bank, OpenStreetMap and others.</p>
+
   {#if !touch}
     <h2 class="wide">Keys</h2>
     <p class="keys">Space pauses. R goes back in time. 1 to 4 set the speed. H hides the controls. Escape puts the tool away. The right mouse button turns the view while a tool is out.</p>

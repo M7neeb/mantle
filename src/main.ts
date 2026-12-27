@@ -20,7 +20,7 @@ function start(): void {
   listen(canvas, game, () => sound.wake());
   // Safari only counts the end of a touch as permission for sound.
   for (const e of ['pointerup', 'touchend', 'keydown']) addEventListener(e, () => sound.wake(), { passive: true });
-  addEventListener('resize', () => game.stage.resize());
+  addEventListener('resize', () => { game.stage.resize(); game.town?.resize(...game.stage.screen); });
 
   let last = performance.now(), ready = false, dead = false;
   const loop = (now: number) => {

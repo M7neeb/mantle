@@ -85,17 +85,14 @@ for i, f in enumerate(countries):
     caps = sorted((c for c in places if c['adm0_a3'] == p['ADM0_A3'] and c['featurecla'] in CAPITAL), key=lambda c: (-CAPITAL[c['featurecla']], -c['pop_max']))
     size = float((drawn(f['geometry']) * area).sum())
     rows.append([common(p), caps[0]['name'] if caps else '', round(p['LABEL_X'], 2), round(p['LABEL_Y'], 2), people[p['ADM0_A3']], round(size), p['CONTINENT'], p['LABELRANK']])
-code = {f['properties']['ADM0_A3']: i for i, f in enumerate(countries)}
-cities = [[c['name'], round(c['longitude'], 2), round(c['latitude'], 2), int(c['pop_max']), 1 if c['featurecla'] == 'Admin-0 capital' else 0, code.get(c['adm0_a3'], -1)]
-          for c in sorted(places, key=lambda c: -c['pop_max']) if c['pop_max'] > 2_500_000 or (c['featurecla'] == 'Admin-0 capital' and c['pop_max'] > 150_000)]
 def thin(line):
     keep = [line[0]]
     for q in line[1:-1]:
         if math.dist(q[:2], keep[-1][:2]) > 0.22: keep.append(q)
     return [round(v * 100) for q in keep + [line[-1]] for v in q[:2]]
 borders = [thin(l) for f in load('lines.json') if f['geometry'] for l in ([f['geometry']['coordinates']] if f['geometry']['type'] == 'LineString' else f['geometry']['coordinates'])]
-json.dump({'countries': rows, 'cities': cities, 'borders': borders}, open(out / 'earth.json', 'w', encoding='utf8'), ensure_ascii=False, separators=(',', ':'))
-print('people', sum(r[4] for r in rows) / 1e9, 'cities', len(cities))
+json.dump({'countries': rows, 'borders': borders}, open(out / 'earth.json', 'w', encoding='utf8'), ensure_ascii=False, separators=(',', ':'))
+print('people', sum(r[4] for r in rows) / 1e9)
 
 # ---- the ground of the Earth ------------------------------------------------
 merc = Image.new('RGB', (4096, 4096))

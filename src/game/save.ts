@@ -61,6 +61,7 @@ export const LAST = 'last';
 export class Saves {
   private ground = new Map<number, Ground>();
   private running: Promise<void> | null = null;
+  private again: Promise<void> | null = null;
   constructor(private game: Game) {}
 
   private async take(id: string, name: string, picture?: Blob, quick = false): Promise<Save> {
@@ -79,7 +80,9 @@ export class Saves {
 
   /** Keeps the place, so the next visit starts where this one ended. */
   keep(quick = false): Promise<void> {
-    if (this.running || this.game.past !== null) return this.running ?? Promise.resolve();
+    if (this.game.past !== null) return this.running ?? Promise.resolve();
+    // The one that runs has already looked at the world, so what happened since needs another.
+    if (this.running) return this.again ??= this.running.catch(() => {}).then(() => { this.again = null; return this.keep(quick); });
     const world = this.game.world;
     this.running = this.take(LAST, 'Last time', undefined, quick).then(async (s) => { if (this.game.world === world) await store('readwrite', (o) => o.put(s)); }).finally(() => { this.running = null; });
     return this.running;

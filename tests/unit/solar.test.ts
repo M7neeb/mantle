@@ -33,7 +33,7 @@ describe('the solar system', () => {
 });
 
 describe('the Earth', () => {
-  const map = unpack(gunzipSync(file('earth.bin'))), data = readEarth(JSON.parse(file('earth.json').toString())), ids = new Uint8Array(gunzipSync(file('countries.bin'))), census = new Census(data, ids, (i) => map.masks[1][i] / 248);
+  const map = unpack(gunzipSync(file('earth.bin'))), data = readEarth(JSON.parse(file('earth.json').toString()), JSON.parse(file('people.json').toString())), ids = new Uint8Array(gunzipSync(file('countries.bin'))), census = new Census(data, ids, (i) => map.masks[1][i] / 248);
   const all = new Uint8Array(GRID * (GRID / 2) * 4).fill(128), by = (n: string) => data.countries.find((c) => c.name === n)!;
   it('has eight billion people, all of whom are counted', () => {
     const now = census.count(all);

@@ -1,3 +1,5 @@
+import type { Strike } from '../city/visit';
+import type { Outbreak } from './outbreak';
 import { random, type V3 } from './vec';
 
 export type Kind = 'rock' | 'gas' | 'star' | 'hole';
@@ -52,12 +54,16 @@ export interface Body {
   storms: { at: V3; time: number }[];
   /** Tsunamis: where they began and when. */
   waves: { at: V3; time: number }[];
+  /** Cities that were hit from close by, with the dead of each. */
+  strikes: Strike[];
+  /** A disease that goes round. It is replaced at every step, never changed. */
+  outbreak?: Outbreak;
   /** Grows a tail near a star. */
   comet?: boolean;
 }
 
 /** What a body has when nothing else was said. Saves from before a property existed get it from here. */
-export const plain = () => ({ cloudy: 1, belts: [] as Belt[], shield: 0, storms: [] as Body['storms'], waves: [] as Body['waves'] });
+export const plain = () => ({ cloudy: 1, belts: [] as Belt[], shield: 0, storms: [] as Body['storms'], waves: [] as Body['waves'], strikes: [] as Strike[] });
 
 const NAMES = {
   rock: ['Tellara', 'Oshun', 'Brannoc', 'Veld', 'Kessa', 'Marrow', 'Isolde', 'Tamsin', 'Orrin', 'Halcyon', 'Dunmore', 'Pell', 'Sorrel', 'Ithaca', 'Quill', 'Rusk'],

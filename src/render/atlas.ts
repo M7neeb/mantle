@@ -50,22 +50,22 @@ class Atlas {
 
   private async fetch(name: string): Promise<void> {
     if (!SOLID.includes(name) && !GAS.includes(name)) return;
-    const [photo, raw, ids, json] = await Promise.all([this.photo(name), SOLID.includes(name) ? unzip(`${name}.bin`) : null, name === 'earth' ? unzip('countries.bin') : null, name === 'earth' ? get('earth.json').then((r) => r.json()) : null]);
+    const [photo, raw, ids, json, more] = await Promise.all([this.photo(name), SOLID.includes(name) ? unzip(`${name}.bin`) : null, name === 'earth' ? unzip('countries.bin') : null, name === 'earth' ? get('earth.json').then((r) => r.json()) : null, name === 'earth' ? get('people.json').then((r) => r.json()) : null]);
     const chart: Chart = { photo, wide: (photo.image as ImageBitmap).width };
     if (raw) {
       const { width, height, masks } = unpack(raw), small = quality.phone && width > 1024 ? 2 : 1, w = width / small, h = w / 2, px = new Uint16Array(w * h * 4);
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let k = 0; k < 4; k++) {
         let s = 0, dry = 0, n = 0;
         const each = (use: (at: number) => void) => { for (let j = 0; j < small; j++) for (let i = 0; i < small; i++) use((y * small + j) * width + x * small + i); };
-        // Half land and half sea is a coast, not shallow water.
-        if (!k) each((at) => { if (height[at] > TODAYS_SEA) dry++; });
+        // Half land and half sea is a coast, not shallow water, and where people live there is land.
+        if (!k) each((at) => { if (height[at] > TODAYS_SEA) dry += masks[1][at] > 0 ? small ** 2 : 1; });
         each((at) => { if (k) { s += masks[k - 1][at] / 248; n++; } else if (height[at] > TODAYS_SEA === dry * 2 >= small ** 2) { s += height[at]; n++; } });
         px[(y * w + x) * 4 + k] = half(s / n);
       }
       const t = chart.cap = new THREE.DataTexture(px, w, h, THREE.RGBAFormat, THREE.HalfFloatType);
       t.wrapS = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
-      if (ids && json) {
-        this.census = new Census(readEarth(json), ids, (i) => masks[1][i] / 248);
+      if (ids && json && more) {
+        this.census = new Census(readEarth(json, more), ids, (i) => masks[1][i] / 248);
         const c = this.ids = new THREE.DataTexture(ids as Uint8Array<ArrayBuffer>, WIDE, WIDE / 2, THREE.RedFormat, THREE.UnsignedByteType);
         c.wrapS = THREE.RepeatWrapping; c.needsUpdate = true;
       }

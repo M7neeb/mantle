@@ -11,6 +11,9 @@
   import Cutaway from './Cutaway.svelte';
   import Icon from './Icon.svelte';
   import Earth from './Earth.svelte';
+  import News from './News.svelte';
+  import Town from './Town.svelte';
+  import { dateText, type Story } from '../game/news';
   import Goals from './Goals.svelte';
   import { labels as labelsOf, type Label } from './labels';
   import Places from './Places.svelte';
@@ -25,12 +28,13 @@
 
   let group = $state<Group>('weapons');
   let tick = $state(0);
-  let open = $state<'none' | 'body' | 'menu' | 'places' | 'earth' | 'goals'>('none');
+  let open = $state<'none' | 'body' | 'menu' | 'places' | 'earth' | 'goals' | 'news'>('none');
   let hidden = $state(false);
   let notes = $state<{ id: number; text: string }[]>([]);
   let labels = $state<Label[]>([]);
   let shelf = $state<HTMLElement>();
   let count = 0;
+  let story = $state.raw<Story | null>(null), more = $state(false);
 
   const view = $derived.by(() => {
     void tick;
@@ -38,7 +42,7 @@
     return {
       tool: toolOf(game.tool), amount: game.tool ? game.amount(game.tool) : 0, paused: game.paused, speed: game.speedIndex, past: game.past, start: game.history.start, end: game.history.end,
       body: b && { id: b.id, name: b.name, kind: b.kind, moon: b.moon, comet: b.comet, integrity: b.integrity, people: b.people, temp: b.temp },
-      earth: game.world.bodies.some((o) => o.real === 'earth') && !!atlas.earth, sort: game.tool ? game.sorts[game.tool] ?? 'any' : 'any', here: nation(),
+      earth: game.world.bodies.some((o) => o.real === 'earth') && !!atlas.earth, sort: game.tool ? game.sorts[game.tool] ?? 'any' : 'any', here: nation(), town: place(), inTown: !!game.town, stories: game.news.stories.length,
       empty: game.world.bodies.length === 0,
     };
   });
@@ -49,6 +53,21 @@
     const n = now ?? c.people, area = c.area < 100 ? 'under 100 km²' : `${Number(c.area.toPrecision(3)).toLocaleString('en')} km²`;
     return { name: c.name, capital: c.capital, people: headcount(n), was: headcount(c.people), lost: c.people ? 1 - n / c.people : 0, area, dense: c.area >= 1 ? Math.round(n / c.area) : 0 };
   }
+  /** The city that was tapped. */
+  function place() {
+    const c = game.city >= 0 ? atlas.earth?.cities[game.city] : undefined;
+    if (!c || game.world.get(game.stage.focus)?.real !== 'earth') return undefined;
+    const now = game.living(game.city).people, country = atlas.earth!.countries[c.country - 1];
+    return { name: c.name, where: `${c.state ? `${c.state}, ` : ''}${country?.name ?? ''}`, capital: c.capital, people: headcount(now), was: headcount(c.people), lost: 1 - now / c.people };
+  }
+  /** Figures of the country that was tapped. */
+  const figures = $derived.by(() => {
+    void tick;
+    const c = game.country ? atlas.earth?.countries[game.country - 1] : undefined; if (!c) return null;
+    const f = (v: number | undefined, d = 1, after = '') => (v === undefined ? null : `${v.toFixed(d)}${after}`);
+    return { rows: ([['Born each year', f(c.births, 1, ' per 1,000')], ['Die each year', f(c.deaths, 1, ' per 1,000')], ['Lives', f(c.life, 0, ' years on average')], ['In towns', f(c.urban, 0, '%')], ['Under 15', f(c.young, 0, '%')], ['Over 65', f(c.old, 0, '%')], ['Income', c.income === undefined ? null : `$${Math.round(c.income).toLocaleString('en')} a head`], ['Doctors', f(c.doctors, 1, ' per 1,000')], ['Grows', f(c.growth, 1, '% a year')]] as [string, string | null][]).filter((x) => x[1]),
+      cities: (atlas.earth?.cities ?? []).map((o, i) => ({ o, i })).filter(({ o }) => o.country === c.id).slice(0, 6).map(({ o, i }) => ({ i, name: o.name, people: headcount(game.living(i).people) })) };
+  });
   const km = (v: number) => { const d = v * 12742; return `${Number(d.toPrecision(2)).toLocaleString('en')} km`; };
   const list = $derived(TOOLS.filter((t) => t.group === group));
 
@@ -78,6 +97,7 @@
   }
 
   function keys(e: KeyboardEvent) {
+    if (game.town) { if (e.key === 'Escape') game.surface(); else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); game.paused = !game.paused; tick++; } return; }
     if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase(), s = game.stage;
@@ -98,12 +118,13 @@
   onMount(() => {
     game.changed = () => tick++;
     game.notice = say;
+    game.headline = (s) => { story = s; if (s.big) sound.play('news', 0.8); setTimeout(() => { if (story === s) story = null; }, 9000); };
     const slow = setInterval(() => { if (!document.hidden) tick++; }, 160);
     let frame = 0;
     // Names help when the worlds are only dots.
     const name = () => {
       frame = requestAnimationFrame(name);
-      const out = hidden ? [] : labelsOf(game, game.stage.layers.names);
+      const out = hidden || game.town ? [] : labelsOf(game, game.stage.layers.names);
       if (out.length || labels.length) labels = out;
     };
     name();
@@ -116,7 +137,10 @@
 
 <div class="names" aria-hidden="true">{#each labels as l (l.id)}<span class={['narrow', l.sort]} style:transform="translate({l.x}px, {l.y}px) translateX(-50%)">{l.name}</span>{/each}</div>
 
-{#if hidden}
+{#if view.inTown}
+  <Town {game} {tick} />
+  <div class="notes low" role="status">{#each notes as n (n.id)}<p>{n.text}</p>{/each}</div>
+{:else if hidden}
   <button class="round back" onclick={() => (hidden = false)} aria-label="Show the controls"><Icon name="eye" /></button>
 {:else}
   <header>
@@ -144,12 +168,14 @@
       <div class="side">
         <button class="round" onclick={() => (open = 'places')} aria-label="Go to a world"><Icon name="places" /></button>
         {#if view.earth}<button class="round" onclick={() => (open = 'earth')} aria-label="Countries of the Earth"><Icon name="globe" /></button>{/if}
+        {#if view.earth}<button class="round" onclick={() => (open = 'news')} aria-label="News"><Icon name="news" /></button>{/if}
         <button class="round" onclick={() => (open = 'goals')} aria-label="Things to try"><Icon name="flag" /></button>
       </div>
     </div>
   </header>
 
   <div class="notes" role="status">{#each notes as n (n.id)}<p>{n.text}</p>{/each}</div>
+  {#if story && open !== 'news'}<button class="paper" onclick={() => { open = 'news'; story = null; }}><span class="num">{dateText(story.time)}</span>{story.text}</button>{/if}
 
   <footer>
     {#if view.past !== null}
@@ -158,12 +184,27 @@
         <div class="line"><span class="num">{Math.round(view.end - view.past)} seconds back</span><button class="solid" onclick={goBack}>Go on from here</button></div>
       </div>
     {:else}
-      {#if view.here}
+      {#if view.town}
+        <div class="land">
+          <p class="wide">{view.town.name}</p>
+          <button class="shut" onclick={() => { game.city = -1; tick++; }} aria-label="Close {view.town.name}"><Icon name="close" size={18} /></button>
+          <p class="num">{view.town.people} {view.town.lost > 0.005 ? `of ${view.town.was}` : 'people'}{#if view.town.lost > 0.005}{' '}<b>−{(view.town.lost * 100).toFixed(view.town.lost < 0.1 ? 1 : 0)}%</b>{/if}</p>
+          <p class="num dim">{view.town.capital ? 'Capital, ' : ''}{view.town.where}</p>
+          <button class="solid down" onclick={() => game.enter(game.city)}><Icon name="down" size={18} /> Go down into {view.town.name}</button>
+        </div>
+      {:else if view.here}
         <div class="land">
           <p class="wide">{view.here.name}</p>
           <button class="shut" onclick={() => { game.leave(); tick++; }} aria-label="Close {view.here.name}"><Icon name="close" size={18} /></button>
           <p class="num">{view.here.people} {view.here.lost > 0.005 ? `of ${view.here.was}` : 'people'}{#if view.here.lost > 0.005}{' '}<b>−{(view.here.lost * 100).toFixed(view.here.lost < 0.1 ? 1 : 0)}%</b>{/if}</p>
           <p class="num dim">{#if view.here.capital && view.here.capital !== view.here.name}{`${view.here.capital}, `}{/if}{view.here.area}{#if view.here.dense}, {view.here.dense.toLocaleString('en')} per km²{/if}</p>
+          {#if figures}
+            <button class="more" onclick={() => (more = !more)} aria-expanded={more}>{more ? 'Fewer figures' : 'More figures and cities'}</button>
+            {#if more}
+              <dl class="num">{#each figures.rows as [k, v] (k)}<dt>{k}</dt><dd>{v}</dd>{/each}</dl>
+              <div class="towns">{#each figures.cities as c (c.i)}<button onclick={() => game.spot(c.i)}>{c.name}<em class="num">{c.people}</em></button>{/each}</div>
+            {/if}
+          {/if}
         </div>
       {/if}
       {#if view.tool}
@@ -188,6 +229,7 @@
   </footer>
 {/if}
 
+{#if open === 'news'}<News {game} {tick} close={() => (open = 'none')} />{/if}
 {#if open === 'places'}<Places {game} {tick} close={() => (open = 'none')} />{:else if open === 'earth'}<Earth {game} {tick} close={() => (open = 'none')} />{:else if open === 'goals'}<Goals {game} {tick} close={() => (open = 'none')} />{/if}
 {#if open === 'menu'}<Worlds {game} {saves} {sound} {say} close={() => { open = 'none'; }} {photo} hide={() => { open = 'none'; hidden = true; }} />{/if}
 
@@ -198,6 +240,18 @@
   .names .city, .names .capital { font-size: 12px; padding-top: 7px; }
   .names .city::before, .names .capital::before { content: ''; position: absolute; left: 50%; top: 0; width: 5px; height: 5px; margin-left: -2.500px; background: var(--ink); border-radius: 50%; box-shadow: 0 0 3px #000; }
   .names .capital::before { border-radius: 0; background: var(--hot); }
+  .names .chosen { color: var(--hot); font-weight: 640; }
+  .names .chosen::before { background: var(--hot); width: 7px; height: 7px; margin-left: -3.500px; }
+  .paper { position: fixed; top: calc(env(safe-area-inset-top) + 66px); left: 50%; transform: translateX(-50%); width: min(100% - 220px, 440px); background: var(--ground); border-radius: 6px; padding: 8px 12px; text-align: left; font-size: 14px; line-height: 1.3; animation: drop 0.5s var(--ease); }
+  .paper span { display: block; font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; }
+  @keyframes drop { from { transform: translate(-50%, -10px); opacity: 0; } }
+  .down { display: flex; align-items: center; justify-content: center; gap: 8px; width: calc(100% + 34px); margin-top: 9px; }
+  .more { color: var(--hot); font-size: 13px; font-weight: 600; min-height: 34px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; padding: 2px 0 6px; }
+  dt { color: var(--dim); } dd { margin: 0; text-align: right; }
+  .towns { display: flex; flex-wrap: wrap; gap: 4px; }
+  .towns button { background: var(--raised); border-radius: 4px; padding: 6px 9px; font-size: 13px; }
+  .towns em { font-style: normal; color: var(--dim); margin-left: 6px; }
   header { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: calc(env(safe-area-inset-left) + 10px); right: calc(env(safe-area-inset-right) + 10px); display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; pointer-events: none; }
   header > * { pointer-events: auto; }
   .body { background: var(--ground); border-radius: 6px; min-width: 0; max-width: 320px; }
@@ -222,6 +276,7 @@
   .speed { font-weight: 640; font-stretch: 86%; }
   .back { position: fixed; right: calc(env(safe-area-inset-right) + 10px); top: calc(env(safe-area-inset-top) + 10px); background: var(--ground); opacity: 0.55; }
   .notes { position: fixed; top: calc(env(safe-area-inset-top) + 96px); left: 16px; right: 16px; display: grid; justify-items: center; gap: 4px; pointer-events: none; text-align: center; }
+  .notes.low { top: calc(env(safe-area-inset-top) + 186px); }
   .notes p { font-size: 15px; font-weight: 600; text-shadow: 0 1px 4px #000, 0 0 12px #000; animation: come 0.5s var(--ease); max-width: 34ch; }
   @keyframes come { from { transform: translateY(-8px); filter: blur(4px); } }
   footer { position: fixed; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; pointer-events: none; }
@@ -244,6 +299,8 @@
     .groups button:hover { color: var(--ink); }
   }
   @media (max-width: 560px) {
+    .paper { top: calc(env(safe-area-inset-top) + 96px); left: 10px; transform: none; width: calc(100% - 76px); animation: none; }
+    .notes { top: calc(env(safe-area-inset-top) + 164px); right: 66px; }
     .body { max-width: calc(100vw - 20px - 184px - 8px); }
     .body.open { position: absolute; width: 100%; max-width: none; z-index: 2; }
     .body:not(.open) :global(svg[width='40']), .body:not(.open) .more { display: none; }

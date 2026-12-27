@@ -182,7 +182,7 @@ test('sounds and music arrive, play after the first touch, and the volume is kep
   const look = () => page.evaluate(() => { const s = (window as unknown as { sound: { files: Map<string, AudioBuffer>; band?: { song: HTMLAudioElement } } }).sound; return { files: s.files.size, quiet: [...s.files].filter(([, b]) => Math.max(...b.getChannelData(0).filter((_, i) => i % 7 === 0)) < 0.05).map(([n]) => n), at: s.band?.song.currentTime ?? 0, stopped: s.band?.song.paused }; });
   expect((await look()).files).toBe(0);
   await page.mouse.click(20, 300);
-  await expect.poll(async () => (await look()).files, { timeout: 20_000 }).toBe(18);
+  await expect.poll(async () => (await look()).files, { timeout: 20_000 }).toBe(24);
   await expect.poll(async () => (await look()).at, { timeout: 20_000 }).toBeGreaterThan(0.5);
   expect((await look()).quiet).toEqual([]);
   await page.getByRole('button', { name: 'Menu' }).click();

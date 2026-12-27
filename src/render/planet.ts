@@ -128,8 +128,9 @@ uniform sampler2D mapA, mapB;
 uniform float sea, texel, air, temp, hit;
 uniform vec3 tint, airTint;
 uniform int biome;
-uniform sampler2D cap, photo, ids;
-uniform float real, wide, chosen, noon;
+uniform sampler2D cap, photo, ids, facts; // facts: a value to colour each country by, and the share that died
+uniform float real, wide, chosen, noon, tone;
+uniform vec3 hue;
 uniform vec4 dye, brine; // colours chosen by hand, and whether they are
 uniform vec4 swell[3]; // tsunamis: where, and how far they have run
 ${NOISE}${LIGHT}${SKY}${LIFT}
@@ -172,7 +173,8 @@ void main() {
   vec3 u = normalize(cross(n, abs(n.y) < .95 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), v = cross(n, u);
   vec3 pu = normalize(n + u * e), pv = normalize(n + v * e);
   float hu = atA(pu).r + detail(pu, fade), hv = atA(pv).r + detail(pv, fade), h0 = h + fine;
-  float steep = mix(1.7, 1., smoothstep(-.4, -.9, h));
+  // Real mountains are lifted far less than made-up ones when you look from close by.
+  float steep = mix(1.7, 1., smoothstep(-.4, -.9, h)) * mix(1., mix(.42, .85, smoothstep(.0006, .003, reach)), real);
   vec3 up = normalize(n - (u * (lift(hu) - lift(h0)) + v * (lift(hv) - lift(h0))) / e * steep * (1. - water));
   float slope = 1. - max(0., dot(up, n));
 
@@ -236,6 +238,11 @@ void main() {
     mine = smoothstep(.3, .7, mix(mix(mineAt(i + ivec2(0, 0)), mineAt(i + ivec2(1, 0)), f.x), mix(mineAt(i + ivec2(0, 1)), mineAt(i + ivec2(1, 1)), f.x), f.y)) * smoothstep(-.003, .003, over);
     ground = mix(ground, ground * 1.25 + vec3(.2, .07, .015), mine * .55);
   }
+  vec4 fact = vec4(0.);
+  if (tone > 0.) {
+    ivec2 at_ = ivec2(globe(n) * vec2(2048., 1024.)); fact = texelFetch(facts, ivec2(int(texelFetch(ids, ivec2(at_.x % 2048, min(at_.y, 1023)), 0).r * 255. + .5), 0), 0) * smoothstep(-.003, .003, over);
+    if (tone > 1.5) ground = mix(ground, hue * (.25 + 1.6 * dot(ground, vec3(.33))), fact.r * .62);
+  }
   vec3 lit = vec3(0.), haze = vec3(0.);
   float day = 0., cloudShade = 0., thick = min(1., air * 1.4);
   vec3 suns[2] = vec3[2](vSun0, vSun1);
@@ -250,7 +257,7 @@ void main() {
     if (cover > .02 && i == 0) { cloudShade = skyAt(normalize(n + s * .03)); lamp *= 1. - .62 * cloudShade; }
     vec3 sheen = vec3(0.);
     if (water > .01) {
-      vec3 wave = normalize(n + (vec3(noise(n * 150. + time * .5), noise(n * 150. + 40. - time * .4), noise(n * 150. + 80.)) - .5) * .05), half_ = normalize(s - look);
+      vec3 wave = normalize(n + (vec3(noise(n * 150. + time * .5), noise(n * 150. + 40. - time * .4), noise(n * 150. + 80.)) - .5) * .05 * clamp(1.7 - reach * 420., .12, 1.)), half_ = normalize(s - look);
       sheen = vec3(1., .9, .74) * (pow(max(0., dot(wave, half_)), 170.) * (1.5 - real) + pow(max(0., dot(n, half_)), 16.) * .1) * soft * water * (1. - cloudShade * .8);
       sheen += airTint * pow(1. - view, 4.) * soft * .7 * thick * water;
     }
@@ -260,9 +267,10 @@ void main() {
     haze += a_ * smoothstep(-.28, .14, d) * free_ * glow[i];
   }
   lit += ground * noon * 1.1 * max(.35, dot(up, -look)) * (1. - min(1., day * 1.2));
-  vec3 c = lit + ground * vec3(.006, .008, .013) + vec3(.05, .016, .004) * mine;
+  vec3 c = lit + ground * vec3(.006, .008, .013) + vec3(.05, .016, .004) * mine + hue * fact.r * .07 * step(1.5, tone);
   // Lights of the towns.
   float night = 1. - smoothstep(.02, .3, day + max(0., noon - .4)), lights = smoothstep(.04, .5, b.g) * (.03 + pow(noise(n * 260.), 6.) * 9. + streets * (.12 + pow(noise(n * 120.), 3.)) * 1.1);
+  lights *= 1. - fact.g;
   c += mix(vec3(1., .62, .26), vec3(1., .86, .62), speck) * lights * night * (1. - water) * (1. - b.a) * .5;
   c += vec3(.35, .5, .05) * smoothstep(.05, .6, b.a) * (.05 + .2 * noise(n * 50. + time * .3)) * night;
   // Heat: a dark crust with bright seams first, then all of it.
@@ -342,7 +350,7 @@ export function planetLook(): PlanetLook {
   const u = {
     ...uniforms(), ...lightUniforms(), mapA: { value: null }, mapB: { value: null }, sea: { value: 0 }, texel: { value: 0.003 }, air: { value: 0 }, temp: { value: 0 }, hit: { value: 1 },
     tint: { value: new THREE.Vector3() }, airTint: { value: new THREE.Vector3(0.24, 0.54, 1) }, biome: { value: 0 }, cover: { value: 0 }, dust: { value: 0 }, drift: { value: 0 },
-    cap: { value: null }, photo: { value: null }, ids: { value: null }, real: { value: 0 }, wide: { value: 2048 }, chosen: { value: 0 }, noon: { value: 0 }, dye: { value: new THREE.Vector4() }, brine: { value: new THREE.Vector4() }, fleece: { value: new THREE.Vector3(1, 1, 1) },
+    cap: { value: null }, photo: { value: null }, ids: { value: null }, facts: { value: null }, tone: { value: 0 }, hue: { value: new THREE.Vector3() }, real: { value: 0 }, wide: { value: 2048 }, chosen: { value: 0 }, noon: { value: 0 }, dye: { value: new THREE.Vector4() }, brine: { value: new THREE.Vector4() }, fleece: { value: new THREE.Vector3(1, 1, 1) },
     storm: { value: [0, 1, 2].map(() => new THREE.Vector4()) }, swell: { value: [0, 1, 2].map(() => new THREE.Vector4()) },
   };
   const base = { glslVersion: THREE.GLSL3, defines: defines() };

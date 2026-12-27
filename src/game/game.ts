@@ -4,17 +4,22 @@ import { Stage, STORM, stormAt, WAVE, type Hit } from '../render/stage';
 import type { Brush } from '../render/surface';
 import { makeBody, type Biome, type Body } from '../sim/body';
 import { History } from '../sim/history';
-import { headcount, type Country } from '../sim/nations';
+import { Visit } from '../city/visit';
+import { weaponOf } from '../city/blast';
+import { cellOf, headcount, seaMetres, type Country } from '../sim/nations';
+import { begin as startOutbreak, buy, pass, tally as countIll } from '../sim/outbreak';
 import { defence, launchRate, live } from '../sim/society';
 import { homeSystem, moonOf, place } from '../sim/system';
 import { add, clamp, cross, dot, len, mix, mul, onSphere, sub, toLocal, toWorld, unit, type V3 } from '../sim/vec';
 import { SHIELD, STEP, World, type SimEvent } from '../sim/world';
 import { Fleet } from './fleet';
+import { DAYS, Newsroom, The, the, type Story } from './news';
 import { Tasks } from './tasks';
 import { toolOf } from './tools';
 
-export type SoundName = 'boom' | 'hit' | 'nuke' | 'crack' | 'quake' | 'launch' | 'splash' | 'chime' | 'nova' | 'swallow' | 'zap' | 'whoosh' | 'shield' | 'saucer' | 'storm';
-export interface Ears { play(name: SoundName, strength?: number): void; hold(name: 'laser' | 'freeze' | 'paint' | null): void }
+export type SoundName = 'boom' | 'hit' | 'nuke' | 'crack' | 'quake' | 'launch' | 'splash' | 'chime' | 'nova' | 'swallow' | 'zap' | 'whoosh' | 'shield' | 'saucer' | 'storm' | 'siren' | 'fall' | 'collapse' | 'news' | 'twister';
+export type Held = 'laser' | 'freeze' | 'paint' | 'city';
+export interface Ears { play(name: SoundName, strength?: number): void; hold(name: Held | null): void }
 interface Later { at: number; born: number; run: () => void }
 interface Ship { from: number; to: number; dir: V3; side: V3; born: number; life: number; last: number }
 
@@ -38,6 +43,13 @@ export class Game {
   readonly tasks = new Tasks((text) => { this.notice(text); this.ears.play('chime', 0.7); });
   /** Number of the country that was tapped. */
   country = 0;
+  /** The city that was tapped, as its place in the list, or -1. */
+  city = -1;
+  /** Set while the player is down in a city. */
+  town: Visit | null = null;
+  headline: (s: Story) => void = () => {};
+  readonly news = new Newsroom((s) => this.headline(s));
+  private watched = 0; private sick = 0;
   /** Which sort a tool makes, where there is a choice. */
   sorts: Record<string, string> = {};
   fleets: Fleet[] = [];
@@ -72,7 +84,8 @@ export class Game {
     this.world = world;
     this.stage.clear(); this.history.clear();
     this.later = []; this.ships = []; this.past = null; this.selected = null; this.holding = null; this.grabbed = null; this.aiming = null;
-    this.fleets = []; this.war = null; this.tally = null; this.country = 0;
+    this.fleets = []; this.war = null; this.tally = null; this.country = 0; this.city = -1; this.news.clear(); this.watched = 0;
+    this.town?.close(); this.town = null;
     const b = world.get(focus ?? -1) ?? world.bodies.find((o) => o.kind === 'rock' && o.biome === 'earth') ?? world.bodies[0];
     if (b) {
       this.stage.focus = 0; this.stage.origin = [...b.pos]; this.stage.look(b); this.stage.dist = this.stage.wantDist * 2.2; this.selected = b.id;
@@ -93,7 +106,7 @@ export class Game {
   }
 
   select(b: Body | undefined): void {
-    if (b?.id !== this.stage.focus) this.country = 0;
+    if (b?.id !== this.stage.focus) { this.country = 0; this.city = -1; }
     this.selected = b?.id ?? null;
     if (b) { if (b.id !== this.stage.focus) this.sunny(b); this.stage.look(b); }
     this.changed();
@@ -107,18 +120,121 @@ export class Game {
     const c = atlas.earth?.countries[id - 1], b = this.world.get(this.stage.focus)?.real === 'earth' ? this.world.get(this.stage.focus) : this.world.bodies.find((o) => o.real === 'earth');
     if (!c || !b) return;
     if (b.id !== this.stage.focus) this.select(b);
-    this.selected = b.id; this.country = this.stage.chosen = id;
+    this.selected = b.id; this.country = this.stage.chosen = id; this.city = -1;
     if (fly) { this.stage.look(b, b.radius * (1.32 + Math.min(1.7, Math.sqrt(c.area) / 1900) * (this.stage.camera.aspect < 0.8 ? 1.5 : 1))); this.stage.above = c.at; }
     this.changed();
   }
-  leave(): void { this.country = this.stage.chosen = 0; this.stage.above = null; this.changed(); }
+
+  // ---- cities ------------------------------------------------------------
+
+  get home(): Body | undefined { const b = this.world.get(this.stage.focus); return b?.real === 'earth' ? b : this.world.bodies.find((o) => o.real === 'earth'); }
+
+  /** How many of a city are alive, seen from up here. */
+  living(i: number): { people: number; share: number } {
+    const c = atlas.earth?.cities[i], b = this.home;
+    if (!c || !b) return { people: 0, share: 0 };
+    const left = this.stage.surface(b.id)?.left, map = left ? Math.min(1, left[cellOf(c.lon, c.lat) * 4] / 128) : 1, hit = b.strikes.find((s) => s.city === i);
+    return { people: Math.max(0, (c.people * (map > 0.97 ? 1 : map) - (hit?.dead ?? 0)) * (1 - (b.outbreak?.dead[c.country] ?? 0))), share: map > 0.97 ? 1 : map };
+  }
+
+  /** Flies to a city and marks it. */
+  spot(i: number, fly = true): void {
+    const c = atlas.earth?.cities[i]; if (!c) return;
+    this.visit(c.country, false); this.city = i;
+    const b = this.world.get(this.stage.focus);
+    if (fly && b) { this.stage.look(b, b.radius * 1.58); this.stage.above = c.at; }
+    this.changed();
+  }
+
+  /** Goes down into a city. The rest of the world holds its breath meanwhile. */
+  async enter(i: number): Promise<void> {
+    const c = atlas.earth?.cities[i], b = this.home;
+    if (!c || !b || this.town) return;
+    if (this.past !== null) this.resume();
+    this.release(); this.spot(i);
+    const { share } = this.living(i), hit = b.strikes.find((s) => s.city === i), alive = c.people * share * (1 - (b.outbreak?.dead[c.country] ?? 0));
+    const t = this.town = new Visit(i, c, alive, 1 - share, this.ears, hit);
+    t.resize(...this.stage.screen);
+    t.onDone = (o) => {
+      const w = weaponOf(o.text)!;
+      this.news.struck(this.world.time, c, i, atlas.earth?.countries[c.country - 1], o.text === 'flood' || !w.kt || o.text === 'meteor' || o.text === 'ray' ? o.text : w.name, o.dead, t.dead / Math.max(1, t.people));
+      this.tasks.done('city'); if (o.text === 'tsar' || o.text === 'tsar100') this.tasks.done('tsar');
+      this.changed();
+    };
+    this.changed();
+    try { await t.open(); } catch (e) { console.warn(e); if (this.town === t) { this.town = null; t.close(); this.notice('This city could not be opened'); } }
+    this.changed();
+  }
+
+  /** Uses the chosen bomb or disaster at a point of the screen. */
+  drop(x: number, y: number): void {
+    const t = this.town, s = t?.scene; if (!t || !s || !t.tool) return;
+    if (this.paused) { this.paused = false; this.changed(); }
+    const p = s.pick(x, y, this.stage.screen); if (p) t.use(t.tool, p.x, p.z);
+  }
+
+  /** Back up, with what happened down there. */
+  surface(): void {
+    const t = this.town, b = this.home; if (!t) return;
+    const r = t.result, before = b?.strikes.find((s) => s.city === t.index);
+    this.town = null; t.close();
+    if (b && (r || before)) {
+      b.strikes = [...b.strikes.filter((s) => s.city !== t.index), ...(r ? [r] : [])];
+      const strongest = r ? Math.max(0, ...r.deeds.map((d) => d.kt)) : 0;
+      if (strongest > 1) { this.paint(b, { at: t.city.at, size: clamp(0.006 + Math.cbrt(strongest) * 0.0012, 0.008, 0.06), shape: 'soft', scorch: 0.14 }); this.stage.effects.blast(b.id, this.spotOf(b, t.city.at), b.radius * 0.03, 5, [0.8, 0.6, 0.5], this.world.time, toWorld(t.city.at, b.tilt, b.angle)); }
+    }
+    this.stage.resize(); this.changed();
+  }
+
+  // ---- disease -------------------------------------------------------------
+
+  infect(name: string, from: number): void {
+    const b = this.home, e = atlas.earth; if (!b || !e) return;
+    b.outbreak = startOutbreak(name.trim() || 'Grey fever', from, e.countries.length); this.sick = 0;
+    this.news.tell(this.world.time, `Doctors in ${the(e.countries[from - 1].name)} puzzle over a few odd cases`, 'health', { country: from });
+    this.tasks.done('outbreak'); this.changed();
+  }
+  evolve(id: string): void { const b = this.home; if (b?.outbreak) { const was = b.outbreak; b.outbreak = buy(was, id); if (b.outbreak !== was) this.ears.play('chime', 0.4); this.changed(); } }
+  endOutbreak(): void { const b = this.home; if (b) { b.outbreak = undefined; this.changed(); } }
+
+  private spread(b: Body, dt: number): void {
+    const o = b.outbreak, census = atlas.census; if (!o || !census || o.over === 'won') return;
+    this.sick += dt * DAYS; if (this.sick < 0.5) return;
+    const list = census.data.countries, t = this.world.time, days = Math.min(3, this.sick); this.sick = 0;
+    const n = b.outbreak = pass(o, list, census.next, days, Math.random), say = (key: string, text: string, big = false, country?: number) => this.news.once(`ob${key}`, t, text, 'health', { big, country });
+    if (n.known && !o.known) say('known', `A new disease has a name: ${n.name}. Health ministers meet tonight`, true);
+    for (const c of list) {
+      if (n.shut[c.id] && !o.shut[c.id] && c.people > 8e6) say(`shut${c.id}`, `${The(c.name)} closes its borders because of ${n.name}`, false, c.id);
+      if (n.known && n.ill[c.id] > 0 && o.ill[c.id] <= 0 && c.people > 3e7) say(`in${c.id}`, `First case of ${n.name} in ${the(c.name)}`, false, c.id);
+    }
+    const all = countIll(n, list);
+    for (const m of [1e6, 1e7, 1e8, 1e9]) if (n.known && all.ill > m) say(`ill${m}`, `${n.name}: more than ${headcount(m)} people are ill`, m > 1e7);
+    for (const m of [1e4, 1e6, 1e8]) if (all.dead > m) say(`dead${m}`, `${n.name} has killed ${headcount(all.dead)}`, true);
+    for (const [k, text] of [[0.25, 'Laboratories share a first lead on a cure'], [0.5, `A drug against ${n.name} works in mice`], [0.75, 'Trials of the cure begin on volunteers']] as [number, string][]) if (n.cure > k) say(`cure${k}`, text);
+    if (n.cure >= 1) say('cured', `There is a cure for ${n.name}. Planes full of it take off tonight`, true);
+    if (n.over && !o.over) { this.news.tell(t, n.over === 'cured' ? `The last patient with ${n.name} goes home` : `${n.name} has taken nearly everyone`, 'health', { big: true }); this.tasks.done(n.over === 'won' ? 'pandemic' : 'cure'); this.changed(); }
+  }
+
+  private report(b: Body): void {
+    const s = this.stage.surface(b.id), e = atlas.earth, t = this.world.time;
+    if (!s?.people || !e || t - this.watched < 1) return;
+    this.watched = t;
+    this.news.watch(t, { countries: e.countries, cities: e.cities, now: s.people, sea: seaMetres(b.water), temp: b.temp, dust: b.dust });
+  }
+
+  leave(): void { this.city = -1; this.country = this.stage.chosen = 0; this.stage.above = null; this.changed(); }
 
   // ---- time ---------------------------------------------------------------
 
   frame(real: number): void {
+    if (this.town?.scene) {
+      const t = this.town, glare = t.frame(real, this.paused);
+      this.stage.show(t.scene!.scene, t.scene!.camera, real, glare);
+      return;
+    }
     const before = this.world.time;
     this.stage.effects.now = before;
-    if (this.past === null && !this.paused) {
+    if (this.past === null && !this.paused && !this.town) {
       // After the tab was away, carry on from where it stopped.
       this.owed = Math.min(this.owed + Math.min(real, 0.1) * this.speed, 40 * STEP);
       while (this.owed >= STEP) { this.world.step(); this.owed -= STEP; this.history.record(this.world.time, () => this.world.snapshot()); }
@@ -131,7 +247,7 @@ export class Game {
       this.fly();
       this.raid(passed);
       this.trails(passed);
-    } else if (this.past === null) this.hold(real);
+    } else if (this.past === null && !this.town) this.hold(real);
     this.stage.fly(this.fleets.flatMap((f) => f.seen(this.world, this.world.time)), this.world);
     this.stage.frame(this.world, real, this.past === null ? this.world.time - before : 0);
     if (this.selected !== null && !this.world.get(this.selected)) { this.selected = null; this.changed(); }
@@ -157,7 +273,7 @@ export class Game {
     if (this.gone.some((g) => g.time > t && names.has(g.id))) this.tasks.done('undo');
     this.gone = this.gone.filter((g) => g.time <= t);
     this.fleets = this.fleets.filter((f) => f.born <= t); for (const f of this.fleets) f.forget(t);
-    this.tally = null; this.war = null;
+    this.tally = null; this.war = null; this.news.cut(t);
     this.stage.frame(this.world, 0, 0);
     if (this.recallAt !== null) this.stage.recall(t);
     this.stage.forget(t); this.history.cut(t);
@@ -187,11 +303,11 @@ export class Game {
     this.stage.painter.paint(s, b, brush);
   }
 
-  private spot(b: Body, at: V3, up = 1): V3 { return mul(toWorld(at, b.tilt, b.angle), b.radius * up); }
+  private spotOf(b: Body, at: V3, up = 1): V3 { return mul(toWorld(at, b.tilt, b.angle), b.radius * up); }
 
   /** A hole of `size` radians, with everything that comes with it. */
   private crater(b: Body, at: V3, size: number, hot = 1.1, hurts = true): void {
-    const s = clamp(size, 0.008, 1.15), t = this.world.time, up = toWorld(at, b.tilt, b.angle), spot = this.spot(b, at), r = b.radius;
+    const s = clamp(size, 0.008, 1.15), t = this.world.time, up = toWorld(at, b.tilt, b.angle), spot = this.spotOf(b, at), r = b.radius;
     this.paint(b, { at, size: s, shape: 'crater', dig: Math.min(3.4, 0.1 + s * 3.3), heat: hot * clamp(0.35 + s * 4, 0, 1.3), scorch: 0.9, crack: 0 });
     if (s > 0.16) this.paint(b, { at, size: Math.min(2.6, s * 2.7), shape: 'cracks', crack: clamp(s * 1.6), heat: 0.15 }, false);
     this.stage.effects.blast(b.id, spot, r * s * 1.5, 0.9 + s * 3.2, [1, 1, 1], t, up);
@@ -237,6 +353,7 @@ export class Game {
       if (now && was.people) for (let i = 1; i < now.length; i++) if (was.people[i] - now[i] > (worst ? was.people[worst] - now[worst] : 0)) worst = i;
       const place = worst && atlas.earth ? `, most of them in ${atlas.earth.countries[worst - 1].name}` : '';
       this.notice(`${headcount(lost)} people lost${place}`);
+      if (o === this.home) this.news.tell(this.world.time, `${headcount(lost)} dead in a few days${place}`, 'daily', { country: worst || undefined, big: lost > 1e7 });
     };
     this.after(5, say);
   }
@@ -257,7 +374,7 @@ export class Game {
           this.crater(b, e.at, size, e.kind === 'comet' ? 0.6 : 1.1, e.kind !== 'body');
           if (e.kind === 'comet') {
             b.water = clamp(b.water + ratio * 0.9); b.air = clamp(b.air + ratio * 0.3);
-            this.stage.effects.spray({ body: b.id, at: this.spot(b, e.at), vel: mul(e.dir, b.radius * 0.7), spread: 1, count: 500, life: 4, size: b.radius * 0.03, tone: ICE, drag: 0.8 });
+            this.stage.effects.spray({ body: b.id, at: this.spotOf(b, e.at), vel: mul(e.dir, b.radius * 0.7), spread: 1, count: 500, life: 4, size: b.radius * 0.03, tone: ICE, drag: 0.8 });
             this.ears.play('splash', 0.7);
           }
         } else if (b.kind === 'gas') { b.scars.push({ at: e.at, size: clamp(ratio * 9, 0.15, 1.2), time: t }); this.gasHit(b, e.dir, clamp(ratio * 5, 0.05, 0.5)); }
@@ -330,6 +447,7 @@ export class Game {
       if (!s) continue;
       const had = b.people;
       if (b.real === 'earth' && atlas.census && !s.people) continue;
+      if (b === this.home) { this.spread(b, dt); this.report(b); }
       live(b, s.cover, dt, s.people && s.people[0] / 1e9);
       if (had > 0 && b.people <= 0) { this.notice(`Nobody is left on ${b.name}`); b.tech = 0; if (b.name === 'Earth') this.tasks.done('empty'); }
       if (b.name === 'Mars' && s.cover.forest > 0.05 && b.temp > 0 && b.temp < 35) this.tasks.done('mars');
@@ -342,7 +460,7 @@ export class Game {
         const off = sub(r.pos, b.pos), d = len(off);
         if (d > b.radius * 5 || Math.random() > guard * dt * 0.9) continue;
         r.born = -1e9;
-        const at = sub(r.pos, b.pos), town = s.towns.map((v) => this.spot(b, v)).sort((p, q) => len(sub(p, at)) - len(sub(q, at)))[0] ?? mul(unit(off), b.radius);
+        const at = sub(r.pos, b.pos), town = s.towns.map((v) => this.spotOf(b, v)).sort((p, q) => len(sub(p, at)) - len(sub(q, at)))[0] ?? mul(unit(off), b.radius);
         for (let i = 0; i < 14; i++) this.stage.effects.spray({ body: b.id, at: add(town, mul(sub(at, town), i / 14)), vel: [0, 0, 0], spread: b.radius * 0.01, count: 8, life: 0.7, size: b.radius * 0.02, tone: [0.7, 1.6, 2.6] });
         this.stage.effects.blast(b.id, at, Math.max(r.size * 3, b.radius * 0.12), 1.1, [0.9, 1, 1.2], this.world.time, unit(off));
         this.stage.effects.spray({ body: b.id, at, vel: mul(unit(off), b.radius * 0.3), spread: 1.2, count: 260, life: 1.8, size: b.radius * 0.014, tone: FIRE });
@@ -368,7 +486,7 @@ export class Game {
         if (guard > 0 && Math.random() < guard * dt * 0.05) { this.shoot(f, i); return; }
         if (!p.over || t - s.last < 0.12) return;
         s.last = t;
-        const up = this.spot(b, p.at, p.high), down = this.spot(b, p.at), dir = unit(down);
+        const up = this.spotOf(b, p.at, p.high), down = this.spotOf(b, p.at), dir = unit(down);
         if (this.guarded(b, dir, 0.004)) return;
         for (let k = 0; k < 9; k++) this.stage.effects.spray({ body: b.id, at: add(down, mul(sub(up, down), k / 9)), vel: [0, 0, 0], spread: b.radius * 0.006, count: 4, life: 0.35, size: b.radius * 0.02, tone: [0.5, 2.2, 1.1] });
         this.stage.effects.spray({ body: b.id, at: down, vel: mul(dir, b.radius * 0.2), spread: 0.9, count: 9, life: 0.8, size: b.radius * 0.008, tone: FIRE });
@@ -376,7 +494,7 @@ export class Game {
         this.mourn(b);
       });
       if (f.ships.every((s) => s.fell !== null)) {
-        if (!f.beaten) { f.beaten = true; this.notice('The invaders are beaten'); this.tasks.done('invaders'); }
+        if (!f.beaten) { f.beaten = true; this.notice('The invaders are beaten'); this.news.tell(this.world.time, 'The last saucer is down. People dance on the wreck', 'space', { big: true }); this.tasks.done('invaders'); }
         return t - Math.max(...f.ships.map((s) => s.fell!)) < 60;
       }
       return true;
@@ -388,7 +506,7 @@ export class Game {
     const b = this.world.get(f.body), p = f.place(i, this.world.time);
     if (!b || !p || f.ships[i].fell !== null) return;
     f.ships[i].fell = this.world.time;
-    const at = this.spot(b, p.at, p.high);
+    const at = this.spotOf(b, p.at, p.high);
     this.stage.effects.blast(b.id, at, b.radius * 0.13, 1.2, [0.7, 1.3, 1], this.world.time, unit(at));
     this.stage.effects.spray({ body: b.id, at, vel: mul(unit(at), -b.radius * 0.15), spread: 1.6, count: 260, life: 2, size: b.radius * 0.014, tone: [1, 1.8, 0.9] });
     this.ears.play('zap', 0.6); this.ears.play('boom', 0.3);
@@ -412,7 +530,7 @@ export class Game {
       if (this.world.time - s.last < 0.03) return true;
       s.last = this.world.time;
       const up = 1.01 + 0.42 * (1 - (1 - t) ** 2), a = t * t * 1.5, at = mul(add(mul(s.dir, Math.cos(a)), mul(s.side, Math.sin(a))), up);
-      this.stage.effects.spray({ body: b.id, at: this.spot(b, at), vel: [0, 0, 0], spread: b.radius * 0.004, count: 5, life: 1.3, size: b.radius * 0.007, tone: [2.6, 1.7, 0.9] });
+      this.stage.effects.spray({ body: b.id, at: this.spotOf(b, at), vel: [0, 0, 0], spread: b.radius * 0.004, count: 5, life: 1.3, size: b.radius * 0.007, tone: [2.6, 1.7, 0.9] });
       return true;
     });
   }
@@ -481,15 +599,26 @@ export class Game {
     if (!hit) return;
     const c = hit.body.id === this.stage.focus && hit.away < 1e5 ? this.nation(hit.body, hit.local) : undefined, was = this.country;
     if (hit.body.id !== this.stage.focus) this.select(hit.body);
+    else if (hit.body.real === 'earth' && atlas.earth && this.cityAt(x, y, hit.body)) this.selected = hit.body.id;
     else if (hit.body.real === 'earth' && atlas.earth) { if (c && c.id !== was) this.visit(c.id, false); else this.leave(); this.selected = hit.body.id; }
     else this.select(hit.body);
   }
+
+  /** The city whose dot is under the finger. */
+  cityAt(x: number, y: number, b: Body): boolean {
+    let best = -1, near = 20;
+    for (const n of this.dots) { const d = Math.hypot(n.x - x, n.y + 3 - y); if (d < near) { near = d; best = n.city; } }
+    if (best < 0 || b.id !== this.stage.focus) return false;
+    this.spot(best, false); return true;
+  }
+  /** Cities whose names are on the screen now. */
+  dots: { city: number; x: number; y: number }[] = [];
 
   private shootAt(x: number, y: number): boolean {
     for (const f of this.fleets) for (let i = 0; i < f.ships.length; i++) {
       const b = this.world.get(f.body), p = b && f.place(i, this.world.time);
       if (!b || !p || f.ships[i].fell !== null) continue;
-      const at = add(b.pos, this.spot(b, p.at, p.high)), s = this.stage.project(at);
+      const at = add(b.pos, this.spotOf(b, p.at, p.high)), s = this.stage.project(at);
       if (s && Math.hypot(s.x - x, s.y - y) < Math.max(24, s.scale * b.radius * 0.1) && this.stage.inSight(at, b)) { this.shoot(f, i); return true; }
     }
     return false;
@@ -595,11 +724,11 @@ export class Game {
     if (id === 'city') soft({ city: 0.16 * k, scorch: -0.12 * k });
     if (id === 'ice') soft({ ice: 0.14 * k });
     if (id === 'mend') { soft({ mend: 0.13 * k, heat: -0.2 * k, scorch: -0.2 * k }); b.integrity = clamp(b.integrity + size * 0.012 * k); b.dust *= 0.98; }
-    if (id === 'freeze') { soft({ ice: 0.09 * k, heat: -0.15 * k }); b.warmth = Math.max(-240, b.warmth - size * 1.1 * k); this.stage.effects.spray({ body: b.id, at: this.spot(b, at, 1.02), vel: mul(h.hit.world, b.radius * 0.12), spread: 1.4, around: b.radius * size * 0.7, count: 26, life: 1.4, size: b.radius * 0.012, tone: ICE, drag: 1 }); }
+    if (id === 'freeze') { soft({ ice: 0.09 * k, heat: -0.15 * k }); b.warmth = Math.max(-240, b.warmth - size * 1.1 * k); this.stage.effects.spray({ body: b.id, at: this.spotOf(b, at, 1.02), vel: mul(h.hit.world, b.radius * 0.12), spread: 1.4, around: b.radius * size * 0.7, count: 26, life: 1.4, size: b.radius * 0.012, tone: ICE, drag: 1 }); }
     if (id === 'laser') {
       soft({ dig: 0.09 * k, heat: 0.5 * k, scorch: 0.3 * k });
       for (const p of along) this.paint(b, { at: p, size: size * 1.7, shape: 'soft', forest: -0.5, city: -0.5, ice: -0.5, scorch: 0.1 }, false);
-      this.stage.effects.spray({ body: b.id, at: this.spot(b, at), vel: mul(h.hit.world, b.radius * 0.45), spread: 0.8, count: 26, life: 0.9, size: b.radius * 0.008, tone: FIRE });
+      this.stage.effects.spray({ body: b.id, at: this.spotOf(b, at), vel: mul(h.hit.world, b.radius * 0.45), spread: 0.8, count: 26, life: 0.9, size: b.radius * 0.008, tone: FIRE });
       this.stage.shake = Math.max(this.stage.shake, 0.25);
       this.world.hurt(b, size * 0.05 * k, h.hit.world, 0.7); this.mourn(b);
     }
@@ -663,7 +792,7 @@ export class Game {
     if (id === 'nuke') {
       this.ears.play('launch', 0.5);
       const id_ = b.id, start = 2.2;
-      for (let i = 0; i < 24; i++) this.after(i * 0.03, () => { const o = this.world.get(id_); if (o) this.stage.effects.spray({ body: id_, at: this.spot(o, at, 1 + start * (1 - i / 24)), vel: [0, 0, 0], spread: o.radius * 0.01, count: 14, life: 0.5, size: o.radius * 0.022, tone: WHITE }); });
+      for (let i = 0; i < 24; i++) this.after(i * 0.03, () => { const o = this.world.get(id_); if (o) this.stage.effects.spray({ body: id_, at: this.spotOf(o, at, 1 + start * (1 - i / 24)), vel: [0, 0, 0], spread: o.radius * 0.01, count: 14, life: 0.5, size: o.radius * 0.022, tone: WHITE }); });
       this.after(0.74, () => {
         const o = this.world.get(id_); if (o) this.detonate(o, at, size);
       });
@@ -674,8 +803,8 @@ export class Game {
         const o = this.world.get(id_); if (!o) return;
         const up = toWorld(at, o.tilt, o.angle), r = o.radius;
         if (i % 3 === 0) this.paint(o, { at, size, shape: 'cone', raise: i < 40 ? 0.022 : 0, heat: 0.22, scorch: 0.06 });
-        this.stage.effects.spray({ body: id_, at: mul(this.spot(o, at), 1 + Math.min(i, 40) * 0.0011), vel: mul(up, r * 0.42), spread: 0.42, around: r * size * 0.06, count: 34, life: 1.8, size: r * 0.011, tone: FIRE, drag: 0.4 });
-        this.stage.effects.spray({ body: id_, at: this.spot(o, at, 1.04), vel: mul(up, r * 0.16), spread: 0.8, around: r * size * 0.1, count: 8, life: 4, size: r * 0.045, tone: mul(DUST, 0.35), drag: 0.7 });
+        this.stage.effects.spray({ body: id_, at: mul(this.spotOf(o, at), 1 + Math.min(i, 40) * 0.0011), vel: mul(up, r * 0.42), spread: 0.42, around: r * size * 0.06, count: 34, life: 1.8, size: r * 0.011, tone: FIRE, drag: 0.4 });
+        this.stage.effects.spray({ body: id_, at: this.spotOf(o, at, 1.04), vel: mul(up, r * 0.16), spread: 0.8, around: r * size * 0.1, count: 8, life: 4, size: r * 0.045, tone: mul(DUST, 0.35), drag: 0.7 });
         o.dust = clamp(o.dust + size * 0.004);
         if (i % 12 === 0) { this.ears.play('boom', 0.22); if (this.near(o)) this.stage.shake = Math.max(this.stage.shake, 0.35); }
       });
@@ -703,7 +832,7 @@ export class Game {
   /** A nuclear blast on the ground, or on the shield above it. */
   private detonate(o: Body, at: V3, size: number): void {
     if (this.guarded(o, toWorld(at, o.tilt, o.angle), 0.05 + size * 0.5)) return;
-    const up = toWorld(at, o.tilt, o.angle), spot = this.spot(o, at), r = o.radius;
+    const up = toWorld(at, o.tilt, o.angle), spot = this.spotOf(o, at), r = o.radius;
     this.paint(o, { at, size: size * 0.75, shape: 'crater', dig: 0.06 + size * 0.5, heat: 1.3, scorch: 1 });
     this.paint(o, { at, size: size * 2.4, shape: 'soft', forest: -1, city: -1, ice: -1, scorch: 0.8, plague: 0.6 }, false);
     this.stage.effects.blast(o.id, spot, r * size * 1.7, 2.2, [1.3, 1.2, 1.1], this.world.time, up);
@@ -719,7 +848,7 @@ export class Game {
     if (b.real === 'earth' && atlas.earth) {
       if (!c) { this.notice('Tap a country'); return; }
       if (!this.war || this.war.body !== b.id || this.war.country === c.id) { this.war = { body: b.id, at, name: c.name, country: c.id }; this.stage.chosen = this.country = c.id; this.notice(`${c.name} takes aim. Now tap its target.`); this.changed(); return; }
-      this.notice(`${this.war.name} and ${c.name} are at war`);
+      this.notice(`${this.war.name} and ${c.name} are at war`); this.news.tell(this.world.time, `${The(this.war.name)} and ${the(c.name)} are at war. The first missiles are in the air`, 'war', { country: c.id, big: true });
       this.exchange(b, this.targets(this.war.country), this.targets(c.id), 9);
       this.war = null; this.tasks.done('war'); return;
     }
@@ -732,7 +861,7 @@ export class Game {
 
   /** Places in a country worth aiming at. */
   targets(id: number): V3[] {
-    const e = atlas.earth!, c = e.countries[id - 1], wide = Math.min(0.35, Math.sqrt(c.area) / 6371 / 2.6), own = e.cities.filter((o) => o.country === id).map((o) => o.at);
+    const e = atlas.earth!, c = e.countries[id - 1], wide = Math.min(0.35, Math.sqrt(c.area) / 6371 / 2.6), own = e.cities.filter((o) => o.country === id).slice(0, 14).map((o) => o.at);
     for (let i = 0; own.length < 6 && i < 60; i++) { const p = unit(add(c.at, mul(onSphere(Math.random), wide))); if (atlas.census!.at(p)?.id === id) own.push(p); }
     return own.length ? own : [c.at];
   }
@@ -753,7 +882,7 @@ export class Game {
     for (let i = 0; i <= steps; i++) this.after(i * 0.04, () => {
       const o = this.world.get(id); if (!o) return;
       const k = i / steps, at = unit(far > 3.1 ? add(mul(from, 1 - k), add(mul(to, k), [0, 0.3 * Math.sin(k * Math.PI), 0])) : add(mul(from, Math.sin((1 - k) * far) / Math.max(1e-4, Math.sin(far))), mul(to, Math.sin(k * far) / Math.max(1e-4, Math.sin(far)))));
-      this.stage.effects.spray({ body: id, at: this.spot(o, far < 1e-3 ? to : at, 1.005 + top * Math.sin(k * Math.PI)), vel: [0, 0, 0], spread: o.radius * 0.002, count: 5, life: 1.5, size: o.radius * 0.007, tone: [2.6, 1.5, 0.8] });
+      this.stage.effects.spray({ body: id, at: this.spotOf(o, far < 1e-3 ? to : at, 1.005 + top * Math.sin(k * Math.PI)), vel: [0, 0, 0], spread: o.radius * 0.002, count: 5, life: 1.5, size: o.radius * 0.007, tone: [2.6, 1.5, 0.8] });
       if (i === steps) this.detonate(o, to, size);
     });
   }
@@ -784,9 +913,9 @@ export class Game {
 
   private invade(b: Body, at: V3): void {
     if (this.fleets.length >= 3) { this.notice('Three fleets at once is all there is'); return; }
-    const s = this.stage.surface(b.id), towns = b.real === 'earth' && atlas.earth ? atlas.earth.cities.map((c) => c.at) : s?.towns ?? [], near = towns.filter((v) => dot(v, at) > 0.45);
+    const s = this.stage.surface(b.id), towns = b.real === 'earth' && atlas.earth ? atlas.earth.cities.slice(0, 700).map((c) => c.at) : s?.towns ?? [], near = towns.filter((v) => dot(v, at) > 0.45);
     this.fleets.push(new Fleet(b.id, this.world.time, 9, near.length > 4 ? near : towns));
-    this.notice('They have come for the cities. Tap a saucer to shoot it down.');
+    this.notice('They have come for the cities. Tap a saucer to shoot it down.'); if (b.real === 'earth') this.news.tell(this.world.time, 'Objects above the cities. They are not ours', 'space', { big: true });
     this.ears.play('saucer', 0.9);
   }
 
@@ -802,7 +931,7 @@ export class Game {
       o.sky = soft(sky, blue); o.clouds = soft(clouds, [1, 1, 1]); o.integrity = clamp(o.integrity + 0.01);
       if (i > 14) for (let j = 0; j < 2; j++) this.paint(o, { at: onSphere(Math.random), size: 0.3, shape: 'soft', forest: 0.7, ice: -0.6, heat: -0.6, scorch: -0.6 }, j === 0);
       if (i > 45 && i % 3 === 0) this.paint(o, { at: onSphere(Math.random), size: 0.16, shape: 'soft', city: 0.5 }, false);
-      this.stage.effects.spray({ body: id, at: this.spot(o, onSphere(Math.random), 1.02), vel: [0, 0, 0], spread: o.radius * 0.05, count: 14, life: 1.8, size: o.radius * 0.012, tone: [0.5, 1.5, 0.6] });
+      this.stage.effects.spray({ body: id, at: this.spotOf(o, onSphere(Math.random), 1.02), vel: [0, 0, 0], spread: o.radius * 0.05, count: 14, life: 1.8, size: o.radius * 0.012, tone: [0.5, 1.5, 0.6] });
     });
   }
 
