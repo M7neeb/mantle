@@ -201,3 +201,14 @@ test('breaking a world does not stop the picture', async ({ page }) => {
   }));
   expect(longest).toBeLessThan(160);
 });
+
+test('a moon behind its planet has no name on the screen', async ({ page }) => {
+  await open(page);
+  const put = (side: number) => page.evaluate((k) => {
+    const g = window.mantle, s = g.stage, moon = g.world.bodies.find((b) => b.name === 'Pip')!, home = g.world.get(s.focus)!; g.paused = true;
+    s.wantDist = s.dist = 40; const d = s.camera.position.clone().normalize(), away = d.clone().cross(s.camera.up).normalize();
+    const at = k ? away.multiplyScalar(6) : d.multiplyScalar(-6); moon.pos = [home.pos[0] + at.x, home.pos[1] + at.y, home.pos[2] + at.z];
+  }, side);
+  await put(1); await expect(page.locator('.names').getByText('Pip')).toBeVisible();
+  await put(0); await expect(page.locator('.names').getByText('Pip')).toHaveCount(0);
+});

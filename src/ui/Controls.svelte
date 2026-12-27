@@ -95,7 +95,7 @@
       const out: typeof labels = [];
       if (!hidden) for (const b of [...game.world.bodies].sort((p, q) => q.mass - p.mass)) {
         const at = game.stage.project(b.pos);
-        if (!at || at.scale * b.radius > 26 || at.x < 8 || at.y < 8 || at.x > innerWidth - 40 || at.y > innerHeight - 8) continue;
+        if (!at || at.scale * b.radius > 26 || at.x < 8 || at.y < 8 || at.x > innerWidth - 40 || at.y > innerHeight - 8 || game.stage.covered(game.world, b)) continue;
         const under = game.stage.project(add(b.pos, [0, -b.radius, 0]));
         const y = Math.max(at.y + 9, (under?.y ?? at.y) + 7);
         if (out.some((o) => Math.abs(o.x - at.x) < 58 && Math.abs(o.y - y) < 16)) continue;

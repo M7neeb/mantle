@@ -300,6 +300,12 @@ export class Stage {
     return best;
   }
 
+  /** True when another body stands in front of this one. */
+  covered(world: World, b: Body): boolean {
+    const from = add(this.origin, this.camera.position.toArray() as V3), to = sub(b.pos, from), far = len(to), dir = unit(to);
+    return world.bodies.some((o) => { if (o === b) return false; const c = sub(o.pos, from), along = dot(c, dir); return along > 0 && along < far && len(sub(mul(dir, along), c)) < o.radius; });
+  }
+
   /** The place on the plane of the orbits under a point of the screen. */
   plane(x: number, y: number, height = 0): V3 | undefined {
     const { from, dir } = this.ray(x, y), t = (height - from[1]) / dir[1];
