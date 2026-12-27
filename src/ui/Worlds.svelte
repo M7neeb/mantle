@@ -1,18 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import type { Sound } from '../audio/sound';
   import type { Game } from '../game/game';
   import type { Entry, Saves } from '../game/save';
   import { STARTS } from '../sim/system';
   import Icon from './Icon.svelte';
-  import Slider from './Slider.svelte';
 
-  let { game, saves, sound, say, close, photo, hide }: { game: Game; saves: Saves; sound: Sound; say: (t: string) => void; close: () => void; photo: () => void; hide: () => void } = $props();
+  let { game, saves, say, close, photo, hide }: { game: Game; saves: Saves; say: (t: string) => void; close: () => void; photo: () => void; hide: () => void } = $props();
   let entries = $state<(Entry & { url?: string })[]>([]);
   let name = $state('');
   let busy = $state(false);
   let asking = $state<string | null>(null);
-  let volume = $state(0), music = $state(0);
   let sheet = $state<HTMLElement>();
   const touch = matchMedia('(pointer: coarse)').matches;
 
@@ -39,7 +36,7 @@
   }
   async function start(make: () => ReturnType<(typeof STARTS)[number]['make']>) { busy = true; saves.forget(); await game.open(make()); busy = false; close(); }
 
-  onMount(() => { volume = sound.volume; music = sound.music; void refresh(); sheet?.focus(); return () => { for (const e of entries) if (e.url) URL.revokeObjectURL(e.url); }; });
+  onMount(() => { void refresh(); sheet?.focus(); return () => { for (const e of entries) if (e.url) URL.revokeObjectURL(e.url); }; });
 </script>
 
 <div class="sheet" role="dialog" aria-label="Menu" tabindex="-1" bind:this={sheet}>
@@ -49,8 +46,7 @@
     <button class="act" onclick={photo}><Icon name="camera" /> Take a picture</button>
     <button class="act" onclick={hide}><Icon name="eye" /> Hide controls</button>
   </div>
-  <Slider label="Sound" value={volume} min={0} max={1} show={volume < 0.01 ? 'Off' : `${Math.round(volume * 100)}%`} change={(v) => { volume = v; sound.setVolume(v); localStorage.setItem('mantle.volume', String(v)); }} />
-  <Slider label="Music" value={music} min={0} max={1} show={music < 0.01 ? 'Off' : `${Math.round(music * 100)}%`} change={(v) => { music = v; sound.setMusic(v); localStorage.setItem('mantle.music', String(v)); }} />
+  <p class="where">Sound, gravity, collisions and the view are under Settings, the button with the cog.</p>
 
   <h2 class="wide">Start somewhere new</h2>
   <div class="row starts">{#each STARTS as s (s.id)}<button class="act" disabled={busy} onclick={() => start(s.make)}>{s.name}</button>{/each}</div>
@@ -79,7 +75,7 @@
 
   {#if !touch}
     <h2 class="wide">Keys</h2>
-    <p class="keys">Space pauses. R goes back in time. 1 to 4 set the speed. H hides the controls. Escape puts the tool away. The right mouse button turns the view while a tool is out.</p>
+    <p class="keys">Space pauses. R goes back in time. 1 to 5 and 0 set the speed, comma and full stop make it slower or faster. H hides the controls. Escape puts the tool away. The right mouse button turns the view while a tool is out.</p>
   {/if}
 </div>
 
@@ -101,6 +97,7 @@
   .open { flex: 1; min-width: 0; display: flex; gap: 12px; align-items: center; padding: 9px 0; text-align: left; }
   .open b { font-weight: 640; overflow-wrap: anywhere; }
   img, .blank { width: 84px; height: 52px; object-fit: cover; border-radius: 3px; background: #000; flex: none; }
+  .where { color: var(--dim); font-size: 13px; padding: 2px 0 4px; }
   .when, .none, .keys { color: var(--dim); font-size: 13px; }
   .none { padding-top: 12px; }
   .del { min-width: 48px; height: 48px; display: grid; place-items: center; color: var(--dim); }

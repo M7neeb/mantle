@@ -13,6 +13,7 @@
   import Earth from './Earth.svelte';
   import News from './News.svelte';
   import Town from './Town.svelte';
+  import Rules from './Rules.svelte';
   import { dateText, type Story } from '../game/news';
   import Goals from './Goals.svelte';
   import { labels as labelsOf, type Label } from './labels';
@@ -24,11 +25,12 @@
   const GROUPS: { id: Group; name: string }[] = [{ id: 'make', name: 'Make' }, { id: 'paint', name: 'Paint' }, { id: 'nature', name: 'Nature' }, { id: 'weapons', name: 'Weapons' }];
   /** Tools whose size is easier to grasp as a width on the Earth. */
   const ROCKS = ['asteroid', 'comet', 'meteors'];
-  const SPEEDS = ['Slow', '1×', '4×', '16×'];
+  const SPEEDS = ['1/20', '1/7', '½×', '1×', '2×', '4×', '8×', '16×', '32×', '64×'];
+  let picking = $state(false);
 
   let group = $state<Group>('weapons');
   let tick = $state(0);
-  let open = $state<'none' | 'body' | 'menu' | 'places' | 'earth' | 'goals' | 'news'>('none');
+  let open = $state<'none' | 'body' | 'menu' | 'places' | 'earth' | 'goals' | 'news' | 'rules'>('none');
   let hidden = $state(false);
   let notes = $state<{ id: number; text: string }[]>([]);
   let labels = $state<Label[]>([]);
@@ -106,7 +108,9 @@
     else if (open === 'menu') return;
     else if (k === ' ' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); if (game.past === null) game.paused = !game.paused; }
     else if (k === 'r') goBack();
-    else if (k >= '1' && k <= '4') game.setSpeed(Number(k) - 1);
+    else if (k >= '1' && k <= '5') game.setSpeed([1, 3, 5, 7, 9][Number(k) - 1]);
+    else if (k === '0') game.setSpeed(0);
+    else if (k === ',' || k === '<') game.setSpeed(game.speedIndex - 1); else if (k === '.' || k === '>') game.setSpeed(game.speedIndex + 1);
     else if (e.target instanceof HTMLInputElement) return;
     else if (k === 'arrowleft') s.wantYaw -= 0.15; else if (k === 'arrowright') s.wantYaw += 0.15;
     else if (k === 'arrowup') s.wantPitch += 0.12; else if (k === 'arrowdown') s.wantPitch -= 0.12;
@@ -163,13 +167,15 @@
     <div class="time">
       <button class={['round', view.past !== null && 'on']} onclick={goBack} aria-label="Go back in time"><Icon name="rewind" /></button>
       <button class="round" onclick={() => { if (game.past !== null) game.resume(); else game.paused = !game.paused; tick++; }} aria-label={view.paused || view.past !== null ? 'Carry on' : 'Pause'}><Icon name={view.paused || view.past !== null ? 'play' : 'pause'} /></button>
-      <button class="round speed num" disabled={view.past !== null} onclick={() => game.setSpeed((view.speed + 1) % 4)} aria-label="Speed: {SPEEDS[view.speed]}">{SPEEDS[view.speed]}</button>
+      <button class="round speed num" disabled={view.past !== null} onclick={() => (picking = !picking)} aria-expanded={picking} aria-label="Speed: {SPEEDS[view.speed]}">{SPEEDS[view.speed]}</button>
       <button class="round" onclick={() => { if (game.past !== null) game.resume(); open = 'menu'; }} aria-label="Menu"><Icon name="menu" /></button>
+      {#if picking}<div class="speeds" role="group" aria-label="Speed of time">{#each SPEEDS as name, i (name)}<button class="num" aria-pressed={view.speed === i} onclick={() => { game.setSpeed(i); picking = false; }}>{name}</button>{/each}</div>{/if}
       <div class="side">
         <button class="round" onclick={() => (open = 'places')} aria-label="Go to a world"><Icon name="places" /></button>
         {#if view.earth}<button class="round" onclick={() => (open = 'earth')} aria-label="Countries of the Earth"><Icon name="globe" /></button>{/if}
         {#if view.earth}<button class="round" onclick={() => (open = 'news')} aria-label="News"><Icon name="news" /></button>{/if}
         <button class="round" onclick={() => (open = 'goals')} aria-label="Things to try"><Icon name="flag" /></button>
+        <button class="round" onclick={() => (open = 'rules')} aria-label="Settings"><Icon name="gear" /></button>
       </div>
     </div>
   </header>
@@ -229,9 +235,9 @@
   </footer>
 {/if}
 
-{#if open === 'news'}<News {game} {tick} close={() => (open = 'none')} />{/if}
+{#if open === 'news'}<News {game} {tick} close={() => (open = 'none')} />{:else if open === 'rules'}<Rules {game} {sound} {tick} close={() => (open = 'none')} />{/if}
 {#if open === 'places'}<Places {game} {tick} close={() => (open = 'none')} />{:else if open === 'earth'}<Earth {game} {tick} close={() => (open = 'none')} />{:else if open === 'goals'}<Goals {game} {tick} close={() => (open = 'none')} />{/if}
-{#if open === 'menu'}<Worlds {game} {saves} {sound} {say} close={() => { open = 'none'; }} {photo} hide={() => { open = 'none'; hidden = true; }} />{/if}
+{#if open === 'menu'}<Worlds {game} {saves} {say} close={() => { open = 'none'; }} {photo} hide={() => { open = 'none'; hidden = true; }} />{/if}
 
 <style>
   .names { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
@@ -262,6 +268,9 @@
   .facts { color: var(--dim); font-size: 13px; }
   .more { color: var(--dim); }
   .time { display: flex; background: var(--ground); border-radius: 6px; flex: none; position: relative; }
+  .speeds { position: absolute; z-index: 2; right: 52px; top: 52px; display: grid; grid-template-columns: repeat(5, 46px); background: var(--ground); border-radius: 6px; padding: 3px; }
+  .speeds button { height: 40px; border-radius: 4px; font-size: 13px; font-weight: 600; }
+  .speeds button[aria-pressed='true'] { background: var(--hot); color: var(--on-hot); }
   .side { position: absolute; right: 0; top: 52px; background: var(--ground); border-radius: 6px; }
   .land { position: relative; width: min(100% - 20px, 420px); margin-bottom: 8px; background: var(--ground); border-radius: 6px; padding: 9px 48px 10px 14px; }
   .land .wide { font-size: 17px; line-height: 1.25; }
@@ -275,7 +284,7 @@
   .round.on { background: var(--hot); color: var(--on-hot); }
   .speed { font-weight: 640; font-stretch: 86%; }
   .back { position: fixed; right: calc(env(safe-area-inset-right) + 10px); top: calc(env(safe-area-inset-top) + 10px); background: var(--ground); opacity: 0.55; }
-  .notes { position: fixed; top: calc(env(safe-area-inset-top) + 96px); left: 16px; right: 16px; display: grid; justify-items: center; gap: 4px; pointer-events: none; text-align: center; }
+  .notes { z-index: 1; position: fixed; top: calc(env(safe-area-inset-top) + 96px); left: 16px; right: 16px; display: grid; justify-items: center; gap: 4px; pointer-events: none; text-align: center; }
   .notes.low { top: calc(env(safe-area-inset-top) + 186px); }
   .notes p { font-size: 15px; font-weight: 600; text-shadow: 0 1px 4px #000, 0 0 12px #000; animation: come 0.5s var(--ease); max-width: 34ch; }
   @keyframes come { from { transform: translateY(-8px); filter: blur(4px); } }
@@ -301,8 +310,9 @@
   @media (max-width: 560px) {
     .paper { top: calc(env(safe-area-inset-top) + 96px); left: 10px; transform: none; width: calc(100% - 76px); animation: none; }
     .notes { top: calc(env(safe-area-inset-top) + 164px); right: 66px; }
+    .notes.low { top: calc(env(safe-area-inset-top) + 218px); right: 16px; }
     .body { max-width: calc(100vw - 20px - 184px - 8px); }
-    .body.open { position: absolute; width: 100%; max-width: none; z-index: 2; }
+    .body.open { position: absolute; width: 100%; max-width: none; z-index: 3; }
     .body:not(.open) :global(svg[width='40']), .body:not(.open) .more { display: none; }
     .round { width: 45px; }
     .dock { width: 100%; border-radius: 0; }

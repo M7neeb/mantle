@@ -17,13 +17,18 @@ import { DAYS, Newsroom, The, the, type Story } from './news';
 import { Tasks } from './tasks';
 import { toolOf } from './tools';
 
-export type SoundName = 'boom' | 'hit' | 'nuke' | 'crack' | 'quake' | 'launch' | 'splash' | 'chime' | 'nova' | 'swallow' | 'zap' | 'whoosh' | 'shield' | 'saucer' | 'storm' | 'siren' | 'fall' | 'collapse' | 'news' | 'twister';
-export type Held = 'laser' | 'freeze' | 'paint' | 'city';
-export interface Ears { play(name: SoundName, strength?: number): void; hold(name: Held | null): void }
+export type SoundName = 'boom' | 'hit' | 'nuke' | 'crack' | 'quake' | 'launch' | 'splash' | 'chime' | 'nova' | 'swallow' | 'zap' | 'whoosh' | 'shield' | 'saucer' | 'storm' | 'siren' | 'fall' | 'collapse' | 'news' | 'twister' | 'blast_near' | 'blast_far' | 'shockwave' | 'glass' | 'debris' | 'rumble' | 'sonic' | 'impact';
+export type Held = 'laser' | 'freeze' | 'paint';
+/** Loops that run under everything, each at its own level. */
+export type Bed = 'city' | 'fire' | 'wind' | 'alarm' | 'hover' | 'beam' | 'space';
+/** Where a sound comes from: -1 is far left, 1 far right; `far` is in kilometres. */
+export interface Where { pan?: number; far?: number }
+export interface Ears { play(name: SoundName, strength?: number, where?: Where): void; hold(name: Held | null): void; bed(name: Bed, level: number): void; duck(k: number): void }
 interface Later { at: number; born: number; run: () => void }
 interface Ship { from: number; to: number; dir: V3; side: V3; born: number; life: number; last: number }
 
-const SPEEDS = [0.15, 1, 4, 16];
+/** From very slow to very fast. Keys 1 to 4 keep the four first choices of earlier versions. */
+export const SPEEDS = [0.05, 0.15, 0.5, 1, 2, 4, 8, 16, 32, 64];
 const FIRE: V3 = [2.4, 1, 0.3], ICE: V3 = [0.6, 1.3, 2.2], DUST: V3 = [0.5, 0.34, 0.22], WHITE: V3 = [2.4, 2.1, 1.8];
 
 export class Game {
@@ -37,7 +42,7 @@ export class Game {
   selected: number | null = null;
   /** Set while the user goes back in time. */
   past: number | null = null;
-  ears: Ears = { play: () => {}, hold: () => {} };
+  ears: Ears = { play: () => {}, hold: () => {}, bed: () => {}, duck: () => {} };
   notice: (text: string) => void = () => {};
   changed: () => void = () => {};
   readonly tasks = new Tasks((text) => { this.notice(text); this.ears.play('chime', 0.7); });
@@ -230,13 +235,15 @@ export class Game {
     if (this.town?.scene) {
       const t = this.town, glare = t.frame(real, this.paused);
       this.stage.show(t.scene!.scene, t.scene!.camera, real, glare);
+      this.ears.bed('space', 0);
       return;
     }
+    this.ears.bed('space', this.town ? 0 : 0.6);
     const before = this.world.time;
     this.stage.effects.now = before;
     if (this.past === null && !this.paused && !this.town) {
       // After the tab was away, carry on from where it stopped.
-      this.owed = Math.min(this.owed + Math.min(real, 0.1) * this.speed, 40 * STEP);
+      this.owed = Math.min(this.owed + Math.min(real, 0.1) * this.speed, Math.max(40, this.speed * 1.3) * STEP);
       while (this.owed >= STEP) { this.world.step(); this.owed -= STEP; this.history.record(this.world.time, () => this.world.snapshot()); }
       this.stage.effects.now = this.world.time;
       this.hold(real);
@@ -672,12 +679,12 @@ export class Game {
     let at = [...this.aiming.at] as V3, v = add(this.world.orbitVelocity(at), this.aiming.pull);
     const lord = this.world.ruler(at), base = lord ? [...lord.pos] as V3 : [0, 0, 0] as V3, m = lord?.mass ?? 0;
     v = sub(v, lord?.vel ?? [0, 0, 0]);
-    const r0 = Math.max(1, len(sub(at, base))), dt = m ? (0.035 * r0) / Math.max(0.2, Math.sqrt(m / r0)) : 0.4;
+    const g = this.world.rules.gravity, r0 = Math.max(1, len(sub(at, base))), dt = m ? (0.035 * r0) / Math.max(0.2, Math.sqrt((m * g) / r0)) : 0.4;
     for (let i = 0; i < 240; i++) {
       p.setXYZ(i, at[0] - rest[0], at[1] - rest[1], at[2] - rest[2]);
       const off = sub(base, at), d = Math.max(0.5, len(off));
       if (lord && d < lord.radius) continue;
-      v = add(v, mul(off, (m / d ** 3) * dt)); at = add(at, mul(v, dt));
+      v = add(v, mul(off, ((m * g) / d ** 3) * dt)); at = add(at, mul(v, dt));
     }
     p.needsUpdate = true;
     line.visible = true;

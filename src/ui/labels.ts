@@ -17,7 +17,7 @@ export function labels(game: Game, names: boolean): Label[] {
     boxes.push([x - w / 2, y, w, h]);
     return true;
   };
-  for (const b of [...game.world.bodies].sort((p, q) => q.mass - p.mass)) {
+  for (const b of game.stage.layers.labels ? [...game.world.bodies].sort((p, q) => q.mass - p.mass) : []) {
     const at = s.project(b.pos);
     if (!at || at.scale * b.radius > 26 || s.covered(game.world, b)) continue;
     const under = s.project(add(b.pos, [0, -b.radius, 0]));

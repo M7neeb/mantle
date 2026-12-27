@@ -53,6 +53,9 @@
         <div class="acts">
           {#if dyed}<button onclick={() => edit((o) => { o.dye = o.sea = o.sky = o.clouds = o.ringTint = undefined; })}>Usual colours</button>{/if}
           {#if b.belts.length}<button onclick={() => edit((o) => (o.belts = []))}>Clear belts</button>{/if}
+          <button onclick={() => edit((o) => { o.vel = game.world.orbitVelocity(o.pos, o); })}>Round orbit</button>
+          <button onclick={() => edit((o) => { const lord = game.world.ruler(o.pos, o); const v = lord?.vel ?? [0, 0, 0]; o.vel = [2 * v[0] - o.vel[0], 2 * v[1] - o.vel[1], 2 * v[2] - o.vel[2]]; })}>Turn back</button>
+          <button onclick={() => edit((o) => { const lord = game.world.ruler(o.pos, o); o.vel = [...(lord?.vel ?? [0, 0, 0])]; })}>Stop dead</button>
           <button onclick={() => { const o = game.world.get(b.id); if (o && game.past === null) { game.world.remove(o); game.notice(`${o.name} is removed`); touched(); } }}>Remove</button>
         </div>
       {:else if facts}

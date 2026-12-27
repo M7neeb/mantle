@@ -15,6 +15,8 @@ function start(): void {
   if (Number.isFinite(loud)) sound.volume = Math.max(0, Math.min(1, loud));
   const song = localStorage.getItem('mantle.music'), tune = song === null ? NaN : Number(song);
   if (Number.isFinite(tune)) sound.music = Math.max(0, Math.min(1, tune));
+  const round = Number(localStorage.getItem('mantle.ambient') ?? NaN);
+  if (Number.isFinite(round)) sound.ambient = Math.max(0, Math.min(1, round));
   game.ears = sound;
   mount(Controls, { target: holder, props: { game, saves, sound } });
   listen(canvas, game, () => sound.wake());

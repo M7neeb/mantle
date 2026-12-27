@@ -182,12 +182,33 @@ test('sounds and music arrive, play after the first touch, and the volume is kep
   const look = () => page.evaluate(() => { const s = (window as unknown as { sound: { files: Map<string, AudioBuffer>; band?: { song: HTMLAudioElement } } }).sound; return { files: s.files.size, quiet: [...s.files].filter(([, b]) => Math.max(...b.getChannelData(0).filter((_, i) => i % 7 === 0)) < 0.05).map(([n]) => n), at: s.band?.song.currentTime ?? 0, stopped: s.band?.song.paused }; });
   expect((await look()).files).toBe(0);
   await page.mouse.click(20, 300);
-  await expect.poll(async () => (await look()).files, { timeout: 20_000 }).toBe(24);
+  await expect.poll(async () => (await look()).files, { timeout: 20_000 }).toBe(38);
   await expect.poll(async () => (await look()).at, { timeout: 20_000 }).toBeGreaterThan(0.5);
   expect((await look()).quiet).toEqual([]);
-  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByLabel('Music').evaluate((e: HTMLInputElement) => { e.value = '0'; e.dispatchEvent(new Event('input', { bubbles: true })); });
   expect((await look()).stopped).toBe(true);
   await page.goto('./?fresh=sol'); await page.waitForFunction(() => window.mantle?.world.time > 0.4);
   expect(await page.evaluate(() => (window as unknown as { sound: { music: number } }).sound.music)).toBe(0);
+});
+
+test('the laws of nature, the speed of time and the view can be changed @phone', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: /^Speed/ }).click(); await page.getByRole('button', { name: '64×', exact: true }).click();
+  expect(await page.evaluate(() => window.mantle.speed)).toBe(64);
+  const t0 = await page.evaluate(() => window.mantle.world.time); await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => window.mantle.world.time) - t0).toBeGreaterThan(25);
+  await page.keyboard.press('0'); expect(await page.evaluate(() => window.mantle.speed)).toBe(0.05);
+  await page.keyboard.press('.'); expect(await page.evaluate(() => window.mantle.speed)).toBe(0.15);
+  await page.keyboard.press('2');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.locator('.sheet input[type=range]').first().evaluate((e: HTMLInputElement) => { e.value = '1'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+  expect(await page.evaluate(() => window.mantle.world.rules.gravity)).toBe(2);
+  await page.getByRole('button', { name: 'Round every orbit' }).click();
+  await page.getByText('Worlds can collide').click(); expect(await page.evaluate(() => window.mantle.world.rules.collide)).toBe(false);
+  await page.getByText('Paths of the orbits').click(); expect(await page.evaluate(() => window.mantle.stage.layers.orbits)).toBe(false);
+  // The laws go with the world into a save.
+  await page.evaluate(async () => { await window.saves.keep(); window.mantle.world.rules.gravity = 1; await window.saves.load('last'); });
+  expect(await page.evaluate(() => [window.mantle.world.rules.gravity, window.mantle.world.rules.collide])).toEqual([2, false]);
+  await page.getByRole('button', { name: 'Usual laws' }).click(); expect(await page.evaluate(() => window.mantle.world.rules.gravity)).toBe(1);
 });

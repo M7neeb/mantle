@@ -14,7 +14,7 @@ A space sandbox for the browser. Make worlds, let them grow, wreck them, wind th
 
 - Start in **our solar system**: the Sun, eight planets, Pluto, twelve moons, two belts of rocks and Halley's Comet. Distances are squeezed so you can see it all, but the order, tilt, climate and maps are the real ones.
 - Visit **the Earth** with its real mountains, sea floor, city lights and 242 countries. Every country has its own count of people, taken from what is left of its towns and land, and figures on births, age, income and health. Raise the sea and see who goes under.
-- Go **down into a city**. There are 6,486 to choose from, with their real streets, hills and houses. Drop Little Boy, Fat Man, Castle Bravo or the Tsar Bomba on them, each as strong as it was, or send a tornado, a quake or a flood.
+- Go **down into a city**. There are 6,486 to choose from, with their real streets, hills and houses. Drop Little Boy, Fat Man, Castle Bravo or the Tsar Bomba on them, each as strong as it was, or send a tornado, a quake or a flood. Smoke rises from the fires, the dust rides the shock wave, and you hear it all later the further away you are.
 - Start an **outbreak** and make it cough, fly or hide, before the doctors find a cure. Every country is counted.
 - Read the **news** about all of it, with the date of the game.
 - Try a **what if**: the rock that ended the dinosaurs, an ice age, Jupiter next door, no Sun at all.
@@ -22,7 +22,8 @@ A space sandbox for the browser. Make worlds, let them grow, wreck them, wind th
 - **Paint** land, forest, ice and cities, bring a dead world to life, grow it or shrink it. Water, air, heat, spin, tilt, rings and every colour can be changed.
 - Let **nature** loose: volcanoes, quakes, tsunamis, hurricanes, a plague, a solar flare, a falling moon, a supernova.
 - Use **weapons**: asteroids, lasers, nukes, a war between two countries, invaders you can shoot down, a cut that halves a world, a collapse into a black hole. Or grab a planet and throw it at another one.
-- Slow time down, speed it up, or go back up to a minute.
+- Run time at ten speeds, from a twentieth to 64 times, or go back up to a minute.
+- Change the **laws of nature**: gravity for everything at once, collisions, tides and how long debris lasts. Any world can have its orbit made round, turned back or stopped.
 
 Worlds can be saved under a name. The game also remembers where you stopped. Saves stay in your browser.
 

@@ -48,7 +48,7 @@ export class Stage {
   shake = 0;
   flash = 0;
   /** What the map of the Earth shows. */
-  layers = { borders: true, names: true, noon: false, tint: 'auto' as Tint };
+  layers = { borders: true, names: true, noon: false, tint: 'auto' as Tint, orbits: true, labels: true, spinCamera: false };
   /** One row: a value to colour each country by, and the share of its people that a disease took. */
   readonly facts = new THREE.DataTexture(new Uint8Array(256 * 4), 256, 1, THREE.RGBAFormat);
   /** Number of the country that is lit up. */
@@ -318,6 +318,7 @@ export class Stage {
       const by = b.spin * past * clamp((2.6 - this.dist / b.radius) * 1.4); this.wantYaw += by; this.yaw += by;
     }
     // A country that is visited at night gets some light.
+    if (this.layers.spinCamera && !this.above) { this.wantYaw += dt * 0.06; this.yaw += dt * 0.06; }
     this.noon = mix(this.noon, this.layers.noon ? 1 : this.above && this.chosen ? 0.4 : 0, ease);
     this.wantPitch = clamp(this.wantPitch, -1.5, 1.5);
     this.yaw += (this.wantYaw - this.yaw) * ease; this.pitch += (this.wantPitch - this.pitch) * ease;
@@ -529,7 +530,7 @@ export class Stage {
   private lines(world: World): void {
     // Orbits only matter from far away.
     const b = world.get(this.focus), far = clamp((this.dist / ((b?.radius ?? 2) * 14) - 1) * 0.5);
-    this.orbits.visible = far > 0.01;
+    this.orbits.visible = far > 0.01 && this.layers.orbits;
     if (!this.orbits.visible) return;
     const list = world.bodies.filter((o) => o.kind !== 'star' && o.kind !== 'hole');
     while (this.orbits.children.length < list.length) {
@@ -540,7 +541,7 @@ export class Stage {
       const line = c as THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>, o = list[i], lord = o && world.ruler(o.pos, o);
       line.visible = !!lord;
       if (!o || !lord) return;
-      const r = sub(o.pos, lord.pos), v = sub(o.vel, lord.vel), m = lord.mass, d = len(r), h = [r[1] * v[2] - r[2] * v[1], r[2] * v[0] - r[0] * v[2], r[0] * v[1] - r[1] * v[0]] as V3;
+      const r = sub(o.pos, lord.pos), v = sub(o.vel, lord.vel), m = lord.mass * world.rules.gravity, d = len(r), h = [r[1] * v[2] - r[2] * v[1], r[2] * v[0] - r[0] * v[2], r[0] * v[1] - r[1] * v[0]] as V3;
       const e = sub(mul([v[1] * h[2] - v[2] * h[1], v[2] * h[0] - v[0] * h[2], v[0] * h[1] - v[1] * h[0]], 1 / m), mul(r, 1 / d)), ecc = len(e), p = dot(h, h) / m;
       if (ecc > 0.96) { line.visible = false; return; }
       const x = ecc > 0.001 ? unit(e) : unit(r), n = unit(h), y: V3 = [n[1] * x[2] - n[2] * x[1], n[2] * x[0] - n[0] * x[2], n[0] * x[1] - n[1] * x[0]], arr = line.geometry.getAttribute('position');

@@ -1,15 +1,19 @@
-import type { Ears, Held, SoundName } from '../game/game';
+import type { Bed, Ears, Held, SoundName, Where } from '../game/game';
 
 /** The sound files and how loud they sit in the mix. Until one has arrived, or if it never does, a made-up one takes its place. */
-const FILES: Record<SoundName | Held, number> = { boom: 1, hit: 0.7, nuke: 0.95, crack: 0.9, quake: 0.9, launch: 0.5, splash: 0.8, chime: 0.55, nova: 1, swallow: 1, zap: 0.5, whoosh: 0.7, shield: 0.6, saucer: 0.7, storm: 0.75, siren: 0.45, fall: 0.6, collapse: 0.8, news: 0.4, twister: 0.9, city: 0.35, laser: 0.6, freeze: 0.6, paint: 0.5 };
+const FILES: Record<SoundName | Held | Bed, number> = {
+  blast_near: 1, blast_far: 0.95, shockwave: 0.85, glass: 0.6, debris: 0.6, rumble: 0.8, sonic: 0.7, impact: 1, fire: 0.6, wind: 0.5, alarm: 0.28, hover: 0.6, beam: 0.55, space: 0.35, boom: 1, hit: 0.7, nuke: 0.95, crack: 0.9, quake: 0.9, launch: 0.5, splash: 0.8, chime: 0.55, nova: 1, swallow: 1, zap: 0.5, whoosh: 0.7, shield: 0.6, saucer: 0.7, storm: 0.75, siren: 0.45, fall: 0.6, collapse: 0.8, news: 0.4, twister: 0.9, city: 0.4, laser: 0.6, freeze: 0.6, paint: 0.5 };
 /** The made-up sound to use instead. */
-const LIKE: Partial<Record<SoundName, SoundName>> = { hit: 'boom', nuke: 'boom', quake: 'crack', shield: 'zap', saucer: 'swallow', storm: 'whoosh', siren: 'nova', fall: 'whoosh', collapse: 'crack', news: 'chime', twister: 'whoosh' };
+const LIKE: Partial<Record<SoundName, SoundName>> = { hit: 'boom', nuke: 'boom', quake: 'crack', shield: 'zap', saucer: 'swallow', storm: 'whoosh', siren: 'nova', fall: 'whoosh', collapse: 'crack', news: 'chime', twister: 'whoosh', blast_near: 'nuke', blast_far: 'boom', shockwave: 'whoosh', glass: 'crack', debris: 'collapse', rumble: 'quake', sonic: 'crack', impact: 'boom' };
 export class Sound implements Ears {
   volume = 0.7;
   music = 0.6;
+  ambient = 0.8;
   private files = new Map<string, AudioBuffer>();
   private band?: { gain: GainNode; song: HTMLAudioElement };
   private going = 0;
+  private beds = new Map<Bed, { gain: GainNode; source?: AudioBufferSourceNode; level: number }>();
+  private bedBus!: GainNode;
   private ctx?: AudioContext;
   private out!: GainNode;
   private wet!: GainNode;
@@ -32,6 +36,7 @@ export class Sound implements Ears {
     this.wet = c.createGain(); this.wet.gain.value = 0.5;
     this.wet.connect(room).connect(squash); squash.connect(this.out).connect(c.destination);
     const dry = c.createGain(); dry.connect(squash); this.dry = dry;
+    this.bedBus = c.createGain(); this.bedBus.gain.value = this.ambient; this.bedBus.connect(squash);
     this.hum();
     void this.fetch();
     this.playMusic();
@@ -51,6 +56,35 @@ export class Sound implements Ears {
     // The drone only fills in while there is no music.
     this.drone?.gain.cancelScheduledValues(this.ctx.currentTime);
     this.drone?.gain.setTargetAtTime(on ? 0 : 0.055 * v, this.ctx.currentTime, 2);
+  }
+
+  setAmbient(v: number): void { this.ambient = v; if (this.ctx) this.bedBus.gain.setTargetAtTime(Math.max(0.0001, v), this.ctx.currentTime, 0.2); }
+
+  /** Holds the music and the loops back for a moment, so a big blast has room. */
+  duck(k: number): void {
+    const c = this.ctx; if (!c || c.state !== 'running') return;
+    const t = c.currentTime;
+    for (const [g, low, back] of [[this.band?.gain, 1 - 0.85 * k, this.music * 0.9], [this.bedBus, 1 - 0.6 * k, this.ambient]] as [GainNode | undefined, number, number][]) {
+      if (!g) continue;
+      g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(Math.max(0.0001, back * low), t, 0.05); g.gain.setTargetAtTime(back, t + 2.5, 2.4);
+    }
+  }
+
+  /** Starts, changes or fades a loop. Silent ones are stopped so they cost nothing. */
+  bed(name: Bed, level: number): void {
+    const c = this.ctx; if (!c || c.state !== 'running') return;
+    let b = this.beds.get(name);
+    level = Math.max(0, Math.min(1, level));
+    if (!b) { if (level < 0.01) return; const gain = c.createGain(); gain.gain.value = 0.0001; gain.connect(this.bedBus); b = { gain, level: 0 }; this.beds.set(name, b); }
+    if (Math.abs(b.level - level) < 0.02 && (b.source || level < 0.01)) return;
+    b.level = level;
+    const file = this.files.get(name);
+    if (level >= 0.01 && !b.source && file) {
+      const s = c.createBufferSource(); s.buffer = file; s.loop = true; s.loopStart = 0.5; s.loopEnd = file.duration - 0.5;
+      s.connect(b.gain); s.start(0, 0.5 + Math.random() * (file.duration - 1.5)); b.source = s;
+    }
+    b.gain.gain.setTargetAtTime(Math.max(0.0001, level * FILES[name]), c.currentTime, 0.6);
+    if (level < 0.01 && b.source) { const s = b.source; b.source = undefined; s.stop(c.currentTime + 3); }
   }
 
   private async load(name: string): Promise<AudioBuffer> {
@@ -107,7 +141,7 @@ export class Sound implements Ears {
     o.onended = () => g.disconnect();
   }
 
-  play(name: SoundName, k = 1): void {
+  play(name: SoundName, k = 1, where: Where = {}): void {
     if (!this.ctx || this.ctx.state !== 'running' || this.volume <= 0) return;
     const t = this.ctx.currentTime;
     if (t - (this.last[name] ?? -1) < 0.06) return;
@@ -119,8 +153,12 @@ export class Sound implements Ears {
       const s = this.ctx.createBufferSource(), g = this.ctx.createGain();
       s.buffer = file; s.playbackRate.value = (name === 'boom' || name === 'hit' ? 1.18 - k * 0.3 : 1) * (0.94 + Math.random() * 0.12);
       g.gain.value = FILES[name] * (0.25 + 0.75 * k);
-      s.connect(g).connect(this.dry); s.start(); this.going++;
-      s.onended = () => { this.going--; g.disconnect(); };
+      // Far off, the high part of a sound is lost and more of it comes back as echo.
+      const far = where.far ?? 0, pan = this.ctx.createStereoPanner(), dull = this.ctx.createBiquadFilter(), echo = this.ctx.createGain();
+      pan.pan.value = Math.max(-1, Math.min(1, (where.pan ?? 0) * 0.8)); dull.type = 'lowpass'; dull.frequency.value = Math.max(260, 20000 * Math.exp(-far / 4.5)); dull.Q.value = 0.4;
+      g.gain.value *= 1 / (1 + far / 6) ** 0.7; echo.gain.value = Math.min(0.9, 0.12 + far / 25);
+      s.connect(g).connect(dull).connect(pan).connect(this.dry); pan.connect(echo).connect(this.wet); s.start(); this.going++;
+      s.onended = () => { this.going--; g.disconnect(); pan.disconnect(); echo.disconnect(); };
       return;
     }
     name = LIKE[name] ?? name;
@@ -161,7 +199,6 @@ export class Sound implements Ears {
     s.connect(f).connect(g);
     if (name === 'laser') for (const [k, type, loud] of [[74, 'sawtooth', 0.45], [111.5, 'sawtooth', 0.3], [890, 'sine', 0.1]] as [number, OscillatorType, number][]) { const o = c.createOscillator(), a = c.createGain(); o.type = type; o.frequency.value = k; a.gain.value = loud; o.connect(a).connect(g); all.push(o); }
     g.gain.value = 0.0001; g.gain.setTargetAtTime(name === 'laser' ? 0.17 : name === 'freeze' ? 0.13 : 0.09, c.currentTime, 0.07);
-    if (name === 'city') return;
     g.connect(this.dry); g.connect(this.wet);
     for (const o of all) o.start();
     this.held = { name, stop: () => { g.gain.setTargetAtTime(0, c.currentTime, 0.09); for (const o of all) o.stop(c.currentTime + 0.6); setTimeout(() => g.disconnect(), 900); } };

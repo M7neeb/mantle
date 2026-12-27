@@ -12,7 +12,10 @@ export type SimEvent =
   | { type: 'melt'; body: Body; dir: V3; force: number }
   | { type: 'ring'; body: Body };
 
-export interface Frame { time: number; bodies: Body[]; rocks: Float32Array }
+/** The laws of a set of worlds, which the player may change. */
+export interface Rules { gravity: number; collide: boolean; tides: boolean; debris: number }
+export const RULES = (): Rules => ({ gravity: 1, collide: true, tides: true, debris: 150 });
+export interface Frame { time: number; bodies: Body[]; rocks: Float32Array; rules?: Rules }
 
 export const STEP = 1 / 60;
 const MOST_ROCKS = 420, FAR = 4000, HOME = 110;
@@ -28,6 +31,7 @@ export class World {
   bodies: Body[] = [];
   rocks: Rock[] = [];
   events: SimEvent[] = [];
+  rules: Rules = RULES();
   private rnd = random(12345);
 
   add(body: Body): Body { this.bodies.push(body); body.temp = this.balance(body); return body; }
@@ -38,7 +42,7 @@ export class World {
     const sum: V3 = [0, 0, 0];
     for (const b of this.bodies) {
       if (b === skip) continue;
-      const x = b.pos[0] - at[0], y = b.pos[1] - at[1], z = b.pos[2] - at[2], d2 = x * x + y * y + z * z + 0.05, k = b.mass / (d2 * Math.sqrt(d2));
+      const x = b.pos[0] - at[0], y = b.pos[1] - at[1], z = b.pos[2] - at[2], d2 = x * x + y * y + z * z + 0.05, k = (b.mass * this.rules.gravity) / (d2 * Math.sqrt(d2));
       sum[0] += x * k; sum[1] += y * k; sum[2] += z * k;
     }
     return sum;
@@ -63,7 +67,7 @@ export class World {
     const r = sub(at, c.pos), d = len(r);
     if (d < 1e-6) return [...c.vel];
     const side = unit(cross([0, 1, 0], r));
-    return add(c.vel, mul(side, Math.sqrt(c.mass / d)));
+    return add(c.vel, mul(side, Math.sqrt((c.mass * this.rules.gravity) / d)));
   }
 
   /** Where the light and the greenhouse would settle the temperature. */
@@ -97,13 +101,13 @@ export class World {
     }
     this.time += dt;
     this.touchRocks(dt);
-    this.touchBodies();
-    this.tides(dt);
+    if (this.rules.collide) this.touchBodies();
+    if (this.rules.tides) this.tides(dt);
   }
 
   private touchRocks(dt: number): void {
     this.rocks = this.rocks.filter((r) => {
-      if (this.time - r.born > (r.kind === 'debris' ? 150 : 400)) return false;
+      if (this.time - r.born > (r.kind === 'debris' ? this.rules.debris : 400)) return false;
       for (const b of this.bodies) {
         const rel = sub(r.pos, b.pos), v = sub(r.vel, b.vel);
         // Fast rocks would jump over a small world, so look back along the way they came.
@@ -173,6 +177,12 @@ export class World {
     }
   }
 
+  /** Gives every body the speed of a round orbit around what rules where it is. */
+  roundAll(): void {
+    const order = [...this.bodies].sort((a, b) => b.mass - a.mass);
+    for (const b of order) { const lord = this.ruler(b.pos, b); if (lord && lord.mass > b.mass) b.vel = this.orbitVelocity(b.pos, b); }
+  }
+
   hurt(body: Body, amount: number, dir: V3, force = 1): void {
     if (body.kind !== 'rock' || !this.bodies.includes(body)) return;
     body.integrity -= amount;
@@ -209,12 +219,13 @@ export class World {
   snapshot(): Frame {
     const rocks = new Float32Array(this.rocks.length * 11);
     this.rocks.forEach((r, i) => rocks.set([...r.pos, ...r.vel, r.size, ROCK_KINDS.indexOf(r.kind), r.born, r.seed, r.heat], i * 11));
-    return { time: this.time, bodies: this.bodies.map(copy), rocks };
+    return { time: this.time, bodies: this.bodies.map(copy), rocks, rules: { ...this.rules } };
   }
 
   restore(f: Frame): void {
     this.time = f.time;
     this.bodies = f.bodies.map(copy);
+    this.rules = { ...RULES(), ...f.rules };
     this.events = [];
     this.rocks = [];
     reserveIds(Math.max(0, ...this.bodies.map((b) => b.id)));

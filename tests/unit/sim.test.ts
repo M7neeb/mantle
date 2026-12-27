@@ -163,3 +163,20 @@ it('turns places on the globe there and back', () => {
   for (let i = 0; i < 20; i++) { const v = onSphere(rnd), b = toLocal(toWorld(v, 0.4, 2.1), 0.4, 2.1); expect(len(sub(v, b))).toBeLessThan(1e-9); }
 });
 it('every start can be made', () => { for (const s of STARTS) expect(s.make().bodies.length).toBeGreaterThanOrEqual(0); });
+
+describe('laws that can be changed', () => {
+  it('twice the gravity pulls twice as hard, and round orbits stay round', () => {
+    const w = homeSystem(), at: V3 = [80, 0, 0], once = len(w.pull(at)); w.rules.gravity = 2; expect(len(w.pull(at))).toBeCloseTo(once * 2, 9);
+    w.roundAll(); const n = w.bodies.length; run(w, 600); expect(w.bodies.length).toBe(n); expect(w.events).toEqual([]);
+  });
+  it('without collisions two worlds pass through each other, without tides a moon stays whole', () => {
+    const w = new World(); w.rules.collide = false; w.add(makeBody('rock', { name: 'Big' })); w.add(makeBody('rock', { name: 'Small', mass: 2, radius: 2, pos: [9, 0, 0], vel: [-4, 0, 0] }));
+    run(w, 4); expect(w.bodies.length).toBe(2);
+    const v = new World(); v.rules.tides = false; const lord = v.add(makeBody('gas', { pos: [0, 0, 0] })); place(v, 'rock', [7.2, 0, 0], { moon: true, radius: 0.6, mass: 0.05 }); run(v, 6); expect(v.bodies.length).toBe(2); expect(lord.ring).toBe(0);
+  });
+  it('debris lasts as long as asked, and the laws come back after going back in time', () => {
+    const w = new World(); w.rules.debris = 5; w.throwRock([100, 0, 0], [0, 0, 0], 0.1, 'debris'); run(w, 6); expect(w.rocks.length).toBe(0);
+    w.rules.gravity = 3; const f = w.snapshot(); w.rules.gravity = 1; w.restore(f); expect(w.rules.gravity).toBe(3);
+    w.restore({ time: 0, bodies: [], rocks: new Float32Array(0) }); expect(w.rules).toEqual({ gravity: 1, collide: true, tides: true, debris: 150 });
+  });
+});

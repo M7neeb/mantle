@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { defines, NOISE, quality, uniforms } from '../render/glsl';
 import { reach, TWISTER, type Blow } from './blast';
 import { forget, type Land } from './ground';
+import { DEBRIS, DUST, EMBER, Plumes, SMOKE, SPARK } from './plumes';
 
 /** Something that happened, and when on the clock of the city. */
 export interface Deed extends Blow { id: string; time: number; /** Leaves a hole. */ hole: boolean }
@@ -199,7 +200,7 @@ float dens(vec3 q) {
   float body = noise(vec3(q.xz * 13., q.y * 7. - t * .35)) * .6 + noise(vec3(q.xz * 34., q.y * 20. - t * .8)) * .4;
   float w = stem * (1. + 1.7 * smoothstep(.22, 0., q.y) + .5 * smoothstep(rise - .2, rise, q.y));
   float leg = smoothstep(1.15, .5, r / w + (body - .5) * 1.1) * step(q.y, rise) * smoothstep(-.01, .02, q.y);
-  float skirt = smoothstep(1., .4, r / (wide * .85 + .02) + (body - .5) * .9) * smoothstep(.085 * (.5 + body), .01, q.y) * .7 * dirt * exp(-age / 16.);
+  float skirt = smoothstep(1., .4, r / (wide * .85 + .02) + (body - .5) * .9) * smoothstep(.085 * (.5 + body), .01, q.y) * .7 * dirt * exp(-age / 9.);
   return max(cap, max(leg, skirt));
 }
 void main() {
@@ -218,6 +219,9 @@ void main() {
     vec3 l = tone * (sunTint * lit * 1.25 * smoothstep(-.1, .1, sun.y) + skyTint * .42 + .006) + vec3(.42, .13, .035) * exp(-age / 34.) * smoothstep(.75, 0., q.y) * (1. - day) * .5 + glowing(heart * 2.1) * heart * 3.4 * (.5 + k);
     float x = 1. - exp(-k * go * 46.); c += l * x * clear; clear *= 1. - x; if (clear < .02) break;
   }
+  // From inside the stem there would be nothing but fog to see.
+  float inside = step(o.y, rise) * (1. - smoothstep(1., 2.4, length(o.xz) / max(stem * 2.7, .005)));
+  old *= 1. - inside * .92;
   float al = (1. - clear) * old; color = vec4(c * old, al);
 }`;
 
@@ -262,6 +266,10 @@ export class CityScene {
   private clouds: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[] = []; private balls: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[] = [];
   private twist: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; private bomb: THREE.Mesh; private ship: THREE.Mesh; private beam: THREE.Mesh;
   floodLevel = -1; private water_ = -1;
+  readonly plumes: Plumes;
+  /** What has been thrown up already, by deed. */
+  private sent = new Map<string, { burst: boolean; smoke: number; dust: number }>();
+  private lastClock = 0;
 
   constructor(readonly land: Land, crowd: number, ruin: number) {
     const v4 = () => Array.from({ length: DEEDS }, () => new THREE.Vector4()), l = land.levels;
@@ -304,6 +312,8 @@ void main() {
     this.beam = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 24, 1, true).translate(0, 0.5, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 5, 3.2), transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false }));
     for (const o of [this.bomb, this.ship, this.beam]) { o.visible = false; o.frustumCulled = false; this.scene.add(o); }
     this.scene.add(this.twist);
+    this.plumes = new Plumes(this.u);
+    this.scene.add(this.plumes.soft, this.plumes.glow);
     this.sunAt(15);
   }
 
@@ -354,6 +364,7 @@ void main() {
       const r = reach(Math.max(d.kt, 0.01));
       a.set(d.x, d.z, d.time, d.kind === 'blast' ? 1 : d.kind === 'quake' ? 2 : 3); (this.u.deedB.value as THREE.Vector4[])[i].set(Math.cbrt(d.kt), r.fireball, r.burns, shockSpeed(d.kt)); (this.u.deedC.value as THREE.Vector4[])[i].set(d.dx ?? 1, d.dz ?? 0, d.hole ? 1 : 0, 0);
     }
+    this.emit(clock, deeds);
     const blasts = deeds.filter((d) => d.kind === 'blast' && clock >= d.time && clock - d.time < 80).slice(-CLOUDS);
     this.clouds.forEach((m, i) => {
       const d = blasts[i], b = this.balls[i]; m.visible = b.visible = !!d; if (!d) return;
@@ -375,5 +386,49 @@ void main() {
     }
   }
 
-  dispose(): void { this.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); for (const x of [m.material].flat()) x.dispose(); } }); forget(this.land); }
+  /** Everything a deed throws into the air, sent off a little at a time. */
+  private emit(clock: number, deeds: Deed[]): void {
+    const P = this.plumes, rnd = Math.random, dt = Math.min(0.25, Math.max(0, clock - this.lastClock)), phone = quality.phone ? 0.4 : 1;
+    if (clock < this.lastClock - 1) { this.sent.clear(); P.clear(); }
+    this.lastClock = clock;
+    for (const d of deeds) {
+      const key = `${d.id}${d.time}`, age = clock - d.time;
+      if (age < 0) continue;
+      let s = this.sent.get(key);
+      if (!s) { s = { burst: age > 3, smoke: 0, dust: 0 }; this.sent.set(key, s); }
+      const y = this.heightAt(d.x, d.z);
+      if (d.kind === 'blast') {
+        const r = reach(Math.max(d.kt, 0.01)), big = Math.cbrt(d.kt), ball = r.fireball;
+        if (!s.burst) {
+          s.burst = true;
+          // Sparks and broken pieces out of the fireball.
+          for (let i = 0; i < 500 * phone; i++) { const a = rnd() * 6.283, up = rnd(), fast = ball * (0.5 + rnd() * 2.2); P.add(rnd() < 0.55 ? SPARK : EMBER, d.x, y + ball * 0.4, d.z, Math.cos(a) * fast * (1 - up * 0.6), fast * (0.3 + up), Math.sin(a) * fast * (1 - up * 0.6), clock, 1.2 + rnd() * 2.2, ball * 0.04, ball * 0.015); }
+          for (let i = 0; i < 260 * phone; i++) { const a = rnd() * 6.283, fast = 0.02 + rnd() * 0.06 * Math.min(4, big); P.add(DEBRIS, d.x + Math.cos(a) * ball * 0.3, y, d.z + Math.sin(a) * ball * 0.3, Math.cos(a) * fast, 0.03 + rnd() * 0.07 * Math.min(3, big), Math.sin(a) * fast, clock, 4 + rnd() * 4, 0.004 + rnd() * 0.01 * Math.min(4, big), 0.004); }
+        }
+        // The wall of dust rides the shock outwards, low over the roofs.
+        const speed = shockSpeed(d.kt), front = age * speed, out = r.houses * 1.6;
+        while (s.dust < Math.min(front, out) && age < 30) {
+          const at = s.dust, n = Math.ceil(40 * phone * (0.4 + at / out));
+          for (let i = 0; i < n; i++) { const a = rnd() * 6.283, rr = at + (rnd() - 0.5) * 0.08; P.add(DUST, d.x + Math.cos(a) * rr, this.heightAt(d.x + Math.cos(a) * rr, d.z + Math.sin(a) * rr) + 0.01, d.z + Math.sin(a) * rr, Math.cos(a) * speed * 0.35, 0.004 + rnd() * 0.01, Math.sin(a) * speed * 0.35, d.time + at / speed, 5 + rnd() * 5, 0.05 + at * 0.03, 0.2 + at * 0.06); }
+          s.dust += Math.max(0.05, out / 30);
+        }
+        // Burning streets send up columns of smoke for a long time.
+        const burning = Math.exp(-age / 55) * THREE.MathUtils.smoothstep(age, 1, 4);
+        s.smoke += dt * burning * 26 * phone * Math.min(2.5, 0.6 + r.burns / 4);
+        for (; s.smoke >= 1; s.smoke--) {
+          const a = rnd() * 6.283, rr = r.burns * Math.sqrt(rnd()) * 0.95, x = d.x + Math.cos(a) * rr, z = d.z + Math.sin(a) * rr, size = 0.03 + rnd() * 0.05;
+          P.add(SMOKE, x, this.heightAt(x, z) + 0.01, z, (rnd() - 0.5) * 0.003, 0.012 + rnd() * 0.02, (rnd() - 0.5) * 0.003, clock, 14 + rnd() * 16, size, size * 6);
+          if (rnd() < 0.35) P.add(EMBER, x, this.heightAt(x, z) + 0.02, z, (rnd() - 0.5) * 0.01, 0.02 + rnd() * 0.03, (rnd() - 0.5) * 0.01, clock, 2 + rnd() * 2, 0.006, 0.003);
+        }
+      } else if (d.kind === 'quake') {
+        if (age < 9) { s.dust += dt * 80 * phone; for (; s.dust >= 1; s.dust--) { const a = rnd() * 6.283, rr = 14 * Math.sqrt(rnd()), x = d.x + Math.cos(a) * rr, z = d.z + Math.sin(a) * rr; P.add(DUST, x, this.heightAt(x, z), z, 0, 0.006, 0, clock, 6 + rnd() * 5, 0.02, 0.18); } }
+      } else if (d.kind === 'twister') {
+        const on = Math.min(TWISTER.long, age * 0.42);
+        if (age * 0.42 < TWISTER.long + 1) { s.dust += dt * 45 * phone; for (; s.dust >= 1; s.dust--) { const a = rnd() * 6.283, x = d.x + (d.dx ?? 1) * on + Math.cos(a) * 0.1, z = d.z + (d.dz ?? 0) * on + Math.sin(a) * 0.1, chunk = rnd() < 0.45; P.add(chunk ? DEBRIS : DUST, x, this.heightAt(x, z), z, -Math.sin(a) * 0.1, 0.04 + rnd() * 0.08, Math.cos(a) * 0.1, clock, 1.5 + rnd() * 2, chunk ? 0.003 + rnd() * 0.006 : 0.012, chunk ? 0.003 : 0.04); } }
+      }
+    }
+    P.update();
+  }
+
+  dispose(): void { this.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); for (const x of [m.material].flat()) x.dispose(); } }); this.plumes.dispose(); forget(this.land); }
 }

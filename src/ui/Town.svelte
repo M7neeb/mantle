@@ -117,6 +117,6 @@
   .tool .wide { font-size: 13px; }
   .tool[aria-pressed='true'] { background: var(--hot); color: var(--on-hot); } .tool[aria-pressed='true'] .dim { color: var(--on-hot); opacity: 0.75; }
   @media (hover: hover) { .round:not(:disabled):hover, .tool[aria-pressed='false']:hover { background: #2e2520; } }
-  @media (max-width: 560px) { .card { max-width: calc(100vw - 20px - 184px - 8px); } .dock { width: 100%; border-radius: 0; } .about { font-size: 13px; } }
+  @media (max-width: 560px) { .news { top: calc(env(safe-area-inset-top) + 156px); } .card { max-width: calc(100vw - 20px - 184px - 8px); } .dock { width: 100%; border-radius: 0; } .about { font-size: 13px; } }
   @media (max-height: 480px) { .about { display: none; } }
 </style>
