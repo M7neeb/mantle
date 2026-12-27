@@ -1,4 +1,4 @@
-import { makeBody, reserveIds, type Body } from './body';
+import { makeBody, plain, reserveIds, type Body } from './body';
 import { add, clamp, cross, dot, len, mix, mul, onSphere, random, sub, toLocal, unit, type V3 } from './vec';
 
 export type RockKind = 'asteroid' | 'comet' | 'debris';
@@ -7,7 +7,8 @@ export interface Rock { pos: V3; vel: V3; size: number; kind: RockKind; born: nu
 export type SimEvent =
   | { type: 'impact'; body: Body; at: V3; dir: V3; speed: number; size: number; kind: RockKind | 'body' }
   | { type: 'swallow'; by: Body; body: Body; dir: V3 }
-  | { type: 'shatter'; body: Body; dir: V3; force: number }
+  | { type: 'shatter'; body: Body; dir: V3; force: number; cut?: boolean }
+  | { type: 'blocked'; body: Body; dir: V3; size: number }
   | { type: 'melt'; body: Body; dir: V3; force: number }
   | { type: 'ring'; body: Body };
 
@@ -15,7 +16,11 @@ export interface Frame { time: number; bodies: Body[]; rocks: Float32Array }
 
 export const STEP = 1 / 60;
 const MOST_ROCKS = 420, FAR = 4000, HOME = 110;
-const copy = (b: Body): Body => ({ ...b, pos: [...b.pos], vel: [...b.vel], tint: [...b.tint], scars: b.scars.map((s) => ({ ...s, at: [...s.at] })) });
+const copy = (b: Body): Body => ({ ...plain(), ...b, storms: [...(b.storms ?? [])], waves: [...(b.waves ?? [])], pos: [...b.pos], vel: [...b.vel], tint: [...b.tint], scars: b.scars.map((s) => ({ ...s, at: [...s.at] })) });
+/** The share of a star's light that its mirrors keep for themselves. */
+export const shaded = (s: Body) => Math.min(0.75, s.belts.filter((b) => b.kind === 'mirrors').length * 0.18);
+/** How far a shield stands above the ground, in radii. */
+export const SHIELD = 1.3;
 const ROCK_KINDS: RockKind[] = ['asteroid', 'comet', 'debris'];
 
 export class World {
@@ -64,7 +69,7 @@ export class World {
   /** Where the light and the greenhouse would settle the temperature. */
   balance(b: Body): number {
     let flux = 0;
-    for (const s of this.bodies) if (s.kind === 'star' && s !== b) flux += (s.lum * HOME * HOME) / Math.max(1, dot(sub(s.pos, b.pos), sub(s.pos, b.pos)));
+    for (const s of this.bodies) if (s.kind === 'star' && s !== b) flux += (s.lum * (1 - shaded(s)) * HOME * HOME) / Math.max(1, dot(sub(s.pos, b.pos), sub(s.pos, b.pos)));
     return 278 * Math.min(40, flux * (1 - b.dust * 0.45)) ** 0.25 - 273 + b.air * 17 + b.warmth;
   }
 
@@ -103,10 +108,16 @@ export class World {
         const rel = sub(r.pos, b.pos), v = sub(r.vel, b.vel);
         // Fast rocks would jump over a small world, so look back along the way they came.
         const back = clamp(dot(rel, v) / (dot(v, v) || 1), 0, dt), near = sub(rel, mul(v, back));
-        if (len(near) > b.radius + r.size * 0.5) continue;
+        const guarded = b.shield > 0 && r.kind !== 'debris' && dot(rel, v) < 0;
+        if (len(near) > b.radius * (guarded ? SHIELD : 1) + r.size * 0.5) continue;
         // Fresh debris starts inside the wreck it came from.
         if (r.kind === 'debris' && this.time - r.born < 1.5) continue;
         const dir = unit(near);
+        if (guarded) {
+          b.shield = Math.max(0, b.shield - 0.04 - (r.size / b.radius) * 1.1);
+          this.events.push({ type: 'blocked', body: b, dir, size: r.size });
+          return false;
+        }
         this.events.push({ type: 'impact', body: b, at: toLocal(dir, b.tilt, b.angle), dir, speed: len(v), size: r.size, kind: r.kind });
         if (b.kind === 'hole') b.mass += 0.01;
         return false;
@@ -168,11 +179,11 @@ export class World {
     if (body.integrity <= 0) this.breakUp(body, dir, force);
   }
 
-  breakUp(body: Body, dir: V3, force: number, takeOut = true): void {
+  breakUp(body: Body, dir: V3, force: number, takeOut = true, cut = false): void {
     if (takeOut) this.remove(body);
-    this.events.push({ type: 'shatter', body, dir, force });
+    this.events.push({ type: 'shatter', body, dir, force, cut });
     const n = Math.round(30 + body.radius * 22), away = Math.sqrt((2 * body.mass) / body.radius);
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < (cut ? n / 3 : n); i++) {
       const d = onSphere(this.rnd), fast = away * (0.45 + this.rnd() * 0.9) * (0.6 + force * 0.4);
       this.throwRock(add(body.pos, mul(d, body.radius * (0.4 + this.rnd() * 0.6))), add(body.vel, mul(d, fast)), body.radius * (0.012 + 0.05 * this.rnd() ** 3), 'debris', 1);
     }

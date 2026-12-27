@@ -1,8 +1,15 @@
 import type { Ears, SoundName } from '../game/game';
 
-/** All sounds are made on the spot from noise and tones, so there is nothing to download. */
+/** Recorded sounds and how loud they sit in the mix. Until one has arrived, or if it never does, a made-up one takes its place. */
+const FILES: Record<SoundName | 'laser' | 'freeze' | 'paint', number> = { boom: 1, hit: 0.7, nuke: 0.95, crack: 0.9, quake: 0.9, launch: 0.5, splash: 0.8, chime: 0.55, nova: 1, swallow: 1, zap: 0.5, whoosh: 0.7, shield: 0.6, saucer: 0.7, storm: 0.75, laser: 0.6, freeze: 0.6, paint: 0.5 };
+/** The made-up sound to use instead. */
+const LIKE: Partial<Record<SoundName, SoundName>> = { hit: 'boom', nuke: 'boom', quake: 'crack', shield: 'zap', saucer: 'swallow', storm: 'whoosh' };
 export class Sound implements Ears {
   volume = 0.7;
+  music = 0.6;
+  private files = new Map<string, AudioBuffer>();
+  private band?: { gain: GainNode; song: HTMLAudioElement };
+  private going = 0;
   private ctx?: AudioContext;
   private out!: GainNode;
   private wet!: GainNode;
@@ -12,7 +19,7 @@ export class Sound implements Ears {
 
   /** Browsers only allow sound after the first touch. */
   wake(): void {
-    if (this.ctx) { if (this.ctx.state !== 'running') void this.ctx.resume(); return; }
+    if (this.ctx) { if (this.ctx.state !== 'running') void this.ctx.resume(); if (this.band?.song.paused && this.music > 0) void this.band.song.play().catch(() => {}); return; }
     const c = this.ctx = new AudioContext(), rate = c.sampleRate, tail = c.createBuffer(2, rate * 4, rate);
     this.hiss = c.createBuffer(1, rate * 3, rate);
     const h = this.hiss.getChannelData(0);
@@ -26,16 +33,52 @@ export class Sound implements Ears {
     this.wet.connect(room).connect(squash); squash.connect(this.out).connect(c.destination);
     const dry = c.createGain(); dry.connect(squash); this.dry = dry;
     this.hum();
+    void this.fetch();
+    this.playMusic();
   }
   private dry!: GainNode;
 
   setVolume(v: number): void { this.volume = v; if (this.ctx) this.out.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05); }
   /** Quiet while the page is in the background. */
-  sleep(): void { void this.ctx?.suspend(); }
+  sleep(): void { this.band?.song.pause(); void this.ctx?.suspend(); }
 
+  setMusic(v: number): void {
+    this.music = v;
+    if (!this.ctx || !this.band) return;
+    const { gain, song } = this.band, on = !song.paused && !song.error;
+    if (v > 0 && song.paused) void song.play().catch(() => {}); else if (v <= 0) song.pause();
+    gain.gain.setTargetAtTime(v * 0.9, this.ctx.currentTime, 0.4);
+    // The drone only fills in while there is no music.
+    this.drone?.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.drone?.gain.setTargetAtTime(on ? 0 : 0.055 * v, this.ctx.currentTime, 2);
+  }
+
+  private async load(name: string): Promise<AudioBuffer> {
+    const r = await fetch(new URL(`sounds/${name}.mp3`, document.baseURI));
+    if (!r.ok) throw new Error(`${name}: ${r.status}`);
+    return this.ctx!.decodeAudioData(await r.arrayBuffer());
+  }
+
+  private async fetch(): Promise<void> {
+    await Promise.all(Object.keys(FILES).map(async (n) => { try { this.files.set(n, await this.load(n)); } catch { /* the made-up one stays */ } }));
+  }
+
+  /** The music is streamed. Unpacked it would take more memory than the rest of the game. */
+  private playMusic(): void {
+    const c = this.ctx!, song = new Audio(new URL('sounds/music.mp3', document.baseURI).href), gain = c.createGain();
+    song.loop = true; song.preload = 'auto';
+    gain.gain.value = 0;
+    c.createMediaElementSource(song).connect(gain).connect(this.out);
+    this.band = { gain, song };
+    song.addEventListener('playing', () => this.setMusic(this.music), { once: true });
+    if (this.music > 0) void song.play().catch(() => {});
+  }
+
+  private drone?: GainNode;
   private hum(): void {
     const c = this.ctx!, g = c.createGain();
-    g.gain.value = 0; g.gain.linearRampToValueAtTime(0.055, c.currentTime + 6);
+    g.gain.value = 0; g.gain.linearRampToValueAtTime(0.055 * this.music, c.currentTime + 6);
+    this.drone = g;
     for (const [f, k] of [[41.2, 1], [61.8, 0.6], [82.6, 0.4], [123.9, 0.18], [185.2, 0.07]]) {
       const o = c.createOscillator(), a = c.createGain(), slow = c.createOscillator(), depth = c.createGain();
       o.frequency.value = f; o.type = 'triangle'; a.gain.value = k * 0.6;
@@ -69,6 +112,18 @@ export class Sound implements Ears {
     const t = this.ctx.currentTime;
     if (t - (this.last[name] ?? -1) < 0.06) return;
     this.last[name] = t;
+    const file = this.files.get(name);
+    if (file) {
+      // Many at once would only be noise.
+      if (this.going > 14 && k < 0.5) return;
+      const s = this.ctx.createBufferSource(), g = this.ctx.createGain();
+      s.buffer = file; s.playbackRate.value = (name === 'boom' || name === 'hit' ? 1.18 - k * 0.3 : 1) * (0.94 + Math.random() * 0.12);
+      g.gain.value = FILES[name] * (0.25 + 0.75 * k);
+      s.connect(g).connect(this.dry); s.start(); this.going++;
+      s.onended = () => { this.going--; g.disconnect(); };
+      return;
+    }
+    name = LIKE[name] ?? name;
     if (name === 'boom') {
       const low = 1 - k * 0.45, long = 0.5 + k * 3.4;
       this.noise(t, long, 700 + 2600 * k, 46, 0.35 + k * 0.6); this.noise(t, 0.09, 5200, 900, 0.3 * k + 0.08, 'highpass');
@@ -90,6 +145,16 @@ export class Sound implements Ears {
     this.held?.stop(); this.held = undefined;
     const c = this.ctx;
     if (!name || !c || c.state !== 'running') return;
+    const file = this.files.get(name);
+    if (file) {
+      const g = c.createGain(), s = c.createBufferSource();
+      // The file overlaps itself by a second, see tools/sounds.sh.
+      s.buffer = file; s.loop = true; s.loopStart = 0.5; s.loopEnd = file.duration - 0.5;
+      g.gain.value = 0.0001; g.gain.setTargetAtTime(FILES[name], c.currentTime, 0.06);
+      s.connect(g).connect(this.dry); s.start(0, 0.5 + Math.random() * 2);
+      this.held = { name, stop: () => { g.gain.setTargetAtTime(0, c.currentTime, 0.1); s.stop(c.currentTime + 0.7); setTimeout(() => g.disconnect(), 900); } };
+      return;
+    }
     const g = c.createGain(), s = c.createBufferSource(), f = c.createBiquadFilter(), all: AudioScheduledSourceNode[] = [s];
     s.buffer = this.hiss; s.loop = true; f.type = 'bandpass'; f.Q.value = 1.2;
     f.frequency.value = name === 'laser' ? 1250 : name === 'freeze' ? 4600 : 520;

@@ -54,7 +54,7 @@ test('forest and cities grow where they are painted, and nowhere else', async ({
 test('an asteroid leaves a hot hole that cools down', async ({ page }) => {
   await open(page);
   const before = await ground(page, 'Tellara');
-  await use(page, 'Destroy', 'Asteroid');
+  await use(page, 'Weapons', 'Asteroid');
   const c = await middle(page); await page.mouse.click(c.x, c.y);
   await wait(page, 2.5);
   const hit = await ground(page, 'Tellara');
@@ -70,24 +70,24 @@ test('every other weapon does what it says', async ({ page }) => {
   await open(page);
   const c = await middle(page), read = () => ground(page, 'Tellara'), tap = () => page.mouse.click(c.x, c.y);
   let was = await read();
-  await use(page, 'Destroy', 'Plague'); await page.evaluate(() => { const g = window.mantle, b = g.world.get(g.stage.focus)!; for (const at of g.stage.surface(b.id)!.towns) g.stage.painter.paint(g.stage.surface(b.id)!, b, { at, size: 0.1, shape: 'soft', plague: 1 }); });
+  await use(page, 'Nature', 'Plague'); await page.evaluate(() => { const g = window.mantle, b = g.world.get(g.stage.focus)!; for (const at of g.stage.surface(b.id)!.towns) g.stage.painter.paint(g.stage.surface(b.id)!, b, { at, size: 0.1, shape: 'soft', plague: 1 }); });
   await wait(page, 1); let now = await read(); expect(now[7], 'plague').toBeGreaterThan(0.0005);
-  was = now; await use(page, 'Destroy', 'Quake'); await tap(); await wait(page, 3); now = await read(); expect(now[3], 'quake').toBeGreaterThan(was[3] + 0.003);
-  was = now; await use(page, 'Destroy', 'Laser'); await hold(page, 700); now = await read(); expect(now[1], 'laser').toBeGreaterThan(was[1]);
-  was = now; await use(page, 'Destroy', 'Volcano'); await tap(); await wait(page, 5); now = await read(); expect(now[1], 'volcano').toBeGreaterThan(was[1]);
-  was = now; await use(page, 'Destroy', 'Freeze'); await hold(page, 900); now = await read(); expect(now[6], 'freeze').toBeGreaterThan(was[6]);
+  was = now; await use(page, 'Nature', 'Quake'); await tap(); await wait(page, 3); now = await read(); expect(now[3], 'quake').toBeGreaterThan(was[3] + 0.003);
+  was = now; await use(page, 'Weapons', 'Laser'); await hold(page, 700); now = await read(); expect(now[1], 'laser').toBeGreaterThan(was[1]);
+  was = now; await use(page, 'Nature', 'Volcano'); await tap(); await wait(page, 5); now = await read(); expect(now[1], 'volcano').toBeGreaterThan(was[1]);
+  was = now; await use(page, 'Nature', 'Freeze'); await hold(page, 900); now = await read(); expect(now[6], 'freeze').toBeGreaterThan(was[6]);
   expect(await page.evaluate(() => window.mantle.world.get(window.mantle.stage.focus)!.warmth)).toBeLessThan(0);
-  was = now; await use(page, 'Destroy', 'Nuke'); await tap(); await wait(page, 1.6); now = await read(); expect(now[2], 'nuke').toBeGreaterThan(was[2]);
-  was = now; await use(page, 'Destroy', 'Meteors'); await hold(page, 900); await wait(page, 2); now = await read(); expect(now[0], 'meteors').toBeLessThan(was[0]);
+  was = now; await use(page, 'Weapons', 'Nuke'); await tap(); await wait(page, 1.6); now = await read(); expect(now[2], 'nuke').toBeGreaterThan(was[2]);
+  was = now; await use(page, 'Weapons', 'Meteors'); await hold(page, 900); await wait(page, 2); now = await read(); expect(now[0], 'meteors').toBeLessThan(was[0]);
   const wet = await page.evaluate(() => window.mantle.world.get(window.mantle.stage.focus)!.water);
-  await use(page, 'Destroy', 'Comet'); await tap(); await wait(page, 2.5);
+  await use(page, 'Weapons', 'Comet'); await tap(); await wait(page, 2.5);
   expect(await page.evaluate(() => window.mantle.world.get(window.mantle.stage.focus)!.water), 'comet').toBeGreaterThan(wet);
 });
 
 test('a core bomb breaks a world, and going back brings it home whole', async ({ page }) => {
   await open(page);
   const before = await ground(page, 'Tellara'), c = await middle(page), time = await page.evaluate(() => window.mantle.world.time);
-  await use(page, 'Destroy', 'Core bomb'); await page.mouse.click(c.x, c.y); await wait(page, 4.5);
+  await use(page, 'Weapons', 'Core bomb'); await page.mouse.click(c.x, c.y); await wait(page, 4.5);
   expect(await page.evaluate(() => window.mantle.world.bodies.map((b) => b.name))).not.toContain('Tellara');
   expect(await page.evaluate(() => window.mantle.world.rocks.length)).toBeGreaterThan(30);
   await page.getByRole('button', { name: 'Go back in time' }).click();
@@ -111,7 +111,7 @@ test('everything can be made, wrong places are refused, and stars can blow up', 
   }
   await page.mouse.click(c.x, c.y);
   expect(await page.evaluate(() => window.mantle.world.bodies.length)).toBe(n);
-  await use(page, 'Destroy', 'Supernova'); await page.mouse.click(c.x, c.y);
+  await use(page, 'Nature', 'Supernova'); await page.mouse.click(c.x, c.y);
   await expect(page.getByText('Only a star can go supernova')).toBeVisible();
   await page.evaluate(() => { const g = window.mantle, s = g.world.bodies.find((b) => b.name === 'Sol')!; g.select(s); g.stage.dist = g.stage.wantDist; });
   await page.waitForTimeout(1500); await page.mouse.click(c.x, c.y); await wait(page, 3.5);
@@ -124,7 +124,7 @@ test('rings go on and off, and a world can be thrown', async ({ page }) => {
   const c = await middle(page), ring = () => page.evaluate(() => window.mantle.world.get(window.mantle.selected!)!.ring);
   await use(page, 'Make', 'Rings'); await page.mouse.click(c.x, c.y); expect(await ring()).toBeGreaterThan(0.5);
   await page.mouse.click(c.x, c.y); expect(await ring()).toBe(0);
-  await use(page, 'Destroy', 'Throw');
+  await use(page, 'Weapons', 'Throw');
   const was = await page.evaluate(() => [...window.mantle.world.get(window.mantle.selected!)!.vel]);
   await page.mouse.move(c.x, c.y); await page.mouse.down(); await page.mouse.move(c.x + 160, c.y - 30, { steps: 6 }); await page.mouse.up();
   const now = await page.evaluate(() => [...window.mantle.world.get(window.mantle.selected!)!.vel]);
@@ -133,13 +133,13 @@ test('rings go on and off, and a world can be thrown', async ({ page }) => {
 
 test('the game opens where it was left, damage included', async ({ page }) => {
   await open(page);
-  await use(page, 'Destroy', 'Asteroid'); const c = await middle(page); await page.mouse.click(c.x, c.y); await wait(page, 4);
+  await use(page, 'Weapons', 'Asteroid'); const c = await middle(page); await page.mouse.click(c.x, c.y); await wait(page, 4);
   const was = await page.evaluate(async () => { const g = window.mantle; g.paused = true; await window.saves.keep(); return { time: g.world.time, names: g.world.bodies.map((b) => b.name), whole: g.world.get(g.stage.focus)!.integrity }; });
   const land = await ground(page, 'Tellara');
   for (let i = 0; i < 2; i++) {
     await page.goto('./'); await page.waitForTimeout(300);
     // The usual page has no handle for tests, so ask through the stored save and the screen.
-    await expect(page.locator('.name')).toHaveText('Tellara', { timeout: 20_000 });
+    await expect(page.locator('.who .name')).toHaveText('Tellara', { timeout: 20_000 });
   }
   await open(page);
   expect(await page.evaluate(() => window.saves.load('last'))).toBe(true);
@@ -158,7 +158,7 @@ test('worlds are saved under a name, opened again and deleted @phone', async ({ 
   await page.getByRole('button', { name: 'Empty space' }).click();
   await expect(page.getByText('Nothing here yet. Pick something under Make.')).toBeVisible();
   await page.getByRole('button', { name: 'Menu' }).click(); await page.getByText('Before the end').click();
-  await expect(page.locator('.name')).toHaveText('Tellara');
+  await expect(page.locator('.who .name')).toHaveText('Tellara');
   await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('button', { name: 'Delete Before the end', exact: true }).click(); await page.getByRole('button', { name: 'Delete Before the end for good' }).click();
   await expect(page.getByText('Before the end')).toHaveCount(0);
@@ -167,7 +167,7 @@ test('worlds are saved under a name, opened again and deleted @phone', async ({ 
 test('two fingers zoom and never draw @phone', async ({ page }, info) => {
   test.skip(info.project.name !== 'phone');
   await open(page);
-  await use(page, 'Destroy', 'Asteroid');
+  await use(page, 'Weapons', 'Asteroid');
   const before = await page.evaluate(() => window.mantle.stage.wantDist), cdp = await page.context().newCDPSession(page);
   const send = (type: string, pts: number[][]) => cdp.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
   await send('touchStart', [[180, 400]]); await send('touchStart', [[180, 400], [220, 440]]);

@@ -4,7 +4,7 @@ import type { Game } from '../game/game';
 export function listen(canvas: HTMLElement, game: Game, touched: () => void): void {
   const down = new Map<number, { x: number; y: number }>();
   let mode: 'none' | 'turn' | 'tool' | 'two' = 'none', start = { x: 0, y: 0, time: 0 }, moved = false, wide = 0, middle = { x: 0, y: 0 };
-  const turn = (dx: number, dy: number) => { const k = 0.0052 * Math.min(1, 0.35 + 0.65 * Math.min(1, game.stage.dist / 9)); game.stage.wantYaw -= dx * k; game.stage.wantPitch += dy * k; };
+  const turn = (dx: number, dy: number) => { game.stage.above = null; const k = 0.0052 * Math.min(1, 0.35 + 0.65 * Math.min(1, game.stage.dist / 9)); game.stage.wantYaw -= dx * k; game.stage.wantPitch += dy * k; };
   const pair = () => { const [a, b] = [...down.values()]; return { wide: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
 
   canvas.addEventListener('pointerdown', (e) => {

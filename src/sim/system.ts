@@ -1,5 +1,6 @@
 import { makeBody, nameFor, type Body, type Biome, type Kind } from './body';
 import { add, mul, type V3 } from './vec';
+import { solarSystem } from './solar';
 import { World } from './world';
 
 /** Puts a body on a circle around what rules at that place. */
@@ -12,7 +13,7 @@ export function place(world: World, kind: Kind, at: V3, over: Partial<Body> = {}
 }
 
 /** Lets the whole system rest, so it does not wander off as one. */
-function settle(world: World): World {
+export function settle(world: World): World {
   const mass = world.bodies.reduce((s, b) => s + b.mass, 0) || 1;
   const drift = world.bodies.reduce<V3>((s, b) => add(s, mul(b.vel, b.mass / mass)), [0, 0, 0]);
   for (const b of world.bodies) b.vel = add(b.vel, mul(drift, -1));
@@ -25,7 +26,7 @@ function planet(world: World, r: number, a: number, biome: Biome, over: Partial<
   return place(world, 'rock', round(r, a), { biome, ...over });
 }
 
-function moonOf(world: World, lord: Body, r: number, a: number, over: Partial<Body> = {}): Body {
+export function moonOf(world: World, lord: Body, r: number, a: number, over: Partial<Body> = {}): Body {
   const vel = add(lord.vel, mul([Math.sin(a), 0, -Math.cos(a)], Math.sqrt(lord.mass / r)));
   return place(world, 'rock', add(lord.pos, round(r, a)), { biome: 'bare', moon: true, mass: lord.mass * 0.02, radius: lord.radius * 0.26, vel, ...over });
 }
@@ -65,6 +66,7 @@ export function lastLight(world = new World()): World {
 export const emptySpace = (world = new World()): World => world;
 
 export const STARTS = [
+  { id: 'sol', name: 'Solar system', make: () => solarSystem() },
   { id: 'home', name: 'Home system', make: homeSystem },
   { id: 'twins', name: 'Twin suns', make: twinStars },
   { id: 'hole', name: 'Last light', make: lastLight },

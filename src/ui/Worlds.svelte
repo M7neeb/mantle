@@ -12,7 +12,7 @@
   let name = $state('');
   let busy = $state(false);
   let asking = $state<string | null>(null);
-  let volume = $state(0);
+  let volume = $state(0), music = $state(0);
   let sheet = $state<HTMLElement>();
   const touch = matchMedia('(pointer: coarse)').matches;
 
@@ -37,9 +37,9 @@
     asking = null;
     await saves.remove(id); await refresh();
   }
-  function start(make: () => ReturnType<(typeof STARTS)[number]['make']>) { saves.forget(); game.begin(make()); close(); }
+  async function start(make: () => ReturnType<(typeof STARTS)[number]['make']>) { busy = true; saves.forget(); await game.open(make()); busy = false; close(); }
 
-  onMount(() => { volume = sound.volume; void refresh(); sheet?.focus(); return () => { for (const e of entries) if (e.url) URL.revokeObjectURL(e.url); }; });
+  onMount(() => { volume = sound.volume; music = sound.music; void refresh(); sheet?.focus(); return () => { for (const e of entries) if (e.url) URL.revokeObjectURL(e.url); }; });
 </script>
 
 <div class="sheet" role="dialog" aria-label="Menu" tabindex="-1" bind:this={sheet}>
@@ -50,9 +50,10 @@
     <button class="act" onclick={hide}><Icon name="eye" /> Hide controls</button>
   </div>
   <Slider label="Sound" value={volume} min={0} max={1} show={volume < 0.01 ? 'Off' : `${Math.round(volume * 100)}%`} change={(v) => { volume = v; sound.setVolume(v); localStorage.setItem('mantle.volume', String(v)); }} />
+  <Slider label="Music" value={music} min={0} max={1} show={music < 0.01 ? 'Off' : `${Math.round(music * 100)}%`} change={(v) => { music = v; sound.setMusic(v); localStorage.setItem('mantle.music', String(v)); }} />
 
   <h2 class="wide">Start somewhere new</h2>
-  <div class="row starts">{#each STARTS as s (s.id)}<button class="act" onclick={() => start(s.make)}>{s.name}</button>{/each}</div>
+  <div class="row starts">{#each STARTS as s (s.id)}<button class="act" disabled={busy} onclick={() => start(s.make)}>{s.name}</button>{/each}</div>
 
   <h2 class="wide">Your worlds</h2>
   <form class="keep" onsubmit={(e) => { e.preventDefault(); void save(); }}>

@@ -5,10 +5,11 @@ import { ball, CHUNKS, chunkLook } from './planet';
 /** A world in wedges: the outside keeps the map, the walls run to the middle. Every wedge moves as a function of time, so it also runs backwards. */
 export class Wreck {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private heat = 1.25;
   private parts: { middle: THREE.Vector3; push: THREE.Vector3; axis: THREE.Vector3; turn: number; stop: number }[] = [];
   static readonly LIFE = 46;
 
-  constructor(look: THREE.ShaderMaterial, readonly born: number, readonly origin: V3, readonly drift: V3, readonly radius: number, dir: V3, force: number, seed: number, readonly maps: THREE.WebGLRenderTarget) {
+  constructor(look: THREE.ShaderMaterial, readonly born: number, readonly origin: V3, readonly drift: V3, readonly radius: number, dir: V3, force: number, seed: number, readonly maps: THREE.WebGLRenderTarget, cut?: V3) {
     const rnd = random(seed), seeds = Array.from({ length: CHUNKS }, () => onSphere(rnd));
     const src = ball(42), p = src.getAttribute('position'), index = src.index!, pos: number[] = [], chunk: number[] = [], deep: number[] = [];
     const cell = (x: number, y: number, z: number) => {
@@ -48,6 +49,16 @@ export class Wreck {
     this.mesh.frustumCulled = false;
     this.mesh.scale.setScalar(radius);
     const hit = new THREE.Vector3(...dir);
+    if (cut) {
+      this.heat = 0.62;
+      // Two halves that lean away from each other: every wedge moves as its half does.
+      const n = new THREE.Vector3(...cut), hinge = new THREE.Vector3(...hit.toArray()).cross(n).normalize();
+      for (const s of seeds) {
+        const side = Math.sign(n.dot(new THREE.Vector3(...s))) || 1;
+        this.parts.push({ middle: new THREE.Vector3(), push: n.clone().multiplyScalar(side * 0.075), axis: hinge, turn: side * 0.035, stop: 34 + rnd() * 6 });
+      }
+      return;
+    }
     for (const s of seeds) {
       const middle = new THREE.Vector3(...s).multiplyScalar(0.72), facing = Math.max(0, middle.clone().normalize().dot(hit)), speed = (0.05 + rnd() * 0.12 + facing * 0.17) * (0.55 + force * 0.75);
       this.parts.push({ middle, push: middle.clone().normalize().addScaledVector(new THREE.Vector3(...onSphere(rnd)), 0.35).multiplyScalar(speed), axis: new THREE.Vector3(...onSphere(rnd)), turn: (rnd() - 0.5) * (0.5 + force * 0.5), stop: 24 + rnd() * 20 });
@@ -68,7 +79,7 @@ export class Wreck {
       (u.cPos.value as THREE.Vector4[])[i].set(v.x, v.y, v.z, s);
       (u.cRot.value as THREE.Vector4[])[i].set(q.x, q.y, q.z, q.w);
     });
-    u.hit.value = Math.max(0.06, 1.25 * Math.exp(-t / 13));
+    u.hit.value = Math.max(0.06, this.heat * Math.exp(-t / 13));
     return true;
   }
 

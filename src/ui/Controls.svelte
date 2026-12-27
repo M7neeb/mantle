@@ -4,24 +4,31 @@
   import type { Game } from '../game/game';
   import type { Saves } from '../game/save';
   import { TOOLS, toolOf, type Group } from '../game/tools';
-  import type { Body } from '../sim/body';
   import { peopleText } from '../sim/society';
-  import { add } from '../sim/vec';
+  import { headcount } from '../sim/nations';
+  import { atlas } from '../render/atlas';
+  import About from './About.svelte';
   import Cutaway from './Cutaway.svelte';
   import Icon from './Icon.svelte';
+  import Earth from './Earth.svelte';
+  import Goals from './Goals.svelte';
+  import { labels as labelsOf, type Label } from './labels';
+  import Places from './Places.svelte';
   import Slider from './Slider.svelte';
   import Worlds from './Worlds.svelte';
 
   let { game, saves, sound }: { game: Game; saves: Saves; sound: Sound } = $props();
-  const GROUPS: { id: Group; name: string }[] = [{ id: 'make', name: 'Make' }, { id: 'paint', name: 'Paint' }, { id: 'destroy', name: 'Destroy' }];
+  const GROUPS: { id: Group; name: string }[] = [{ id: 'make', name: 'Make' }, { id: 'paint', name: 'Paint' }, { id: 'nature', name: 'Nature' }, { id: 'weapons', name: 'Weapons' }];
+  /** Tools whose size is easier to grasp as a width on the Earth. */
+  const ROCKS = ['asteroid', 'comet', 'meteors'];
   const SPEEDS = ['Slow', '1×', '4×', '16×'];
 
-  let group = $state<Group>('destroy');
+  let group = $state<Group>('weapons');
   let tick = $state(0);
-  let open = $state<'none' | 'body' | 'menu'>('none');
+  let open = $state<'none' | 'body' | 'menu' | 'places' | 'earth' | 'goals'>('none');
   let hidden = $state(false);
   let notes = $state<{ id: number; text: string }[]>([]);
-  let labels = $state<{ id: number; name: string; x: number; y: number }[]>([]);
+  let labels = $state<Label[]>([]);
   let shelf = $state<HTMLElement>();
   let count = 0;
 
@@ -30,23 +37,27 @@
     const b = game.selected === null ? undefined : game.world.get(game.selected);
     return {
       tool: toolOf(game.tool), amount: game.tool ? game.amount(game.tool) : 0, paused: game.paused, speed: game.speedIndex, past: game.past, start: game.history.start, end: game.history.end,
-      body: b && { id: b.id, name: b.name, kind: b.kind, moon: b.moon, integrity: b.integrity, people: b.people, temp: b.temp, water: b.water, air: b.air, warmth: b.warmth, spin: b.spin, mass: b.mass, radius: b.radius },
+      body: b && { id: b.id, name: b.name, kind: b.kind, moon: b.moon, comet: b.comet, integrity: b.integrity, people: b.people, temp: b.temp },
+      earth: game.world.bodies.some((o) => o.real === 'earth') && !!atlas.earth, sort: game.tool ? game.sorts[game.tool] ?? 'any' : 'any', here: nation(),
       empty: game.world.bodies.length === 0,
     };
   });
+  /** The country that was tapped, and how it is doing. */
+  function nation() {
+    const c = game.country ? atlas.earth?.countries[game.country - 1] : undefined, now = c && game.stage.surface(game.stage.focus)?.people?.[c.id];
+    if (!c || game.world.get(game.stage.focus)?.real !== 'earth') return undefined;
+    const n = now ?? c.people, area = c.area < 100 ? 'under 100 km²' : `${Number(c.area.toPrecision(3)).toLocaleString('en')} km²`;
+    return { name: c.name, capital: c.capital, people: headcount(n), was: headcount(c.people), lost: c.people ? 1 - n / c.people : 0, area, dense: c.area >= 1 ? Math.round(n / c.area) : 0 };
+  }
+  const km = (v: number) => { const d = v * 12742; return `${Number(d.toPrecision(2)).toLocaleString('en')} km`; };
   const list = $derived(TOOLS.filter((t) => t.group === group));
 
-  const kindText = (b: { kind: string; moon: boolean }) => (b.kind === 'rock' ? (b.moon ? 'Moon' : 'Planet') : b.kind === 'gas' ? 'Gas giant' : b.kind === 'star' ? 'Star' : 'Black hole');
-  const usualMass = (b: { kind: string; radius: number }) => (b.kind === 'gas' ? 6 * (b.radius / 5) ** 3 : b.kind === 'star' ? 500 * (b.radius / 14) ** 2 : b.kind === 'hole' ? 300 * b.radius : 3 * (b.radius / 2) ** 3);
+  const kindText = (b: { kind: string; moon: boolean; comet?: boolean }) => (b.kind === 'rock' ? (b.comet ? 'Comet' : b.moon ? 'Moon' : 'Planet') : b.kind === 'gas' ? 'Gas giant' : b.kind === 'star' ? 'Star' : 'Black hole');
 
   function say(text: string) {
     const id = ++count;
     notes = [...notes.filter((n) => n.text !== text).slice(-2), { id, text }];
     setTimeout(() => { notes = notes.filter((n) => n.id !== id); }, 3800);
-  }
-  function edit(change: (b: Body) => void) {
-    const b = game.selected === null ? undefined : game.world.get(game.selected);
-    if (b && game.past === null) { change(b); tick++; }
   }
   function goBack() {
     if (game.past !== null) { game.resume(); say('Going on from here'); return; }
@@ -92,15 +103,7 @@
     // Names help when the worlds are only dots.
     const name = () => {
       frame = requestAnimationFrame(name);
-      const out: typeof labels = [];
-      if (!hidden) for (const b of [...game.world.bodies].sort((p, q) => q.mass - p.mass)) {
-        const at = game.stage.project(b.pos);
-        if (!at || at.scale * b.radius > 26 || at.x < 8 || at.y < 8 || at.x > innerWidth - 40 || at.y > innerHeight - 8 || game.stage.covered(game.world, b)) continue;
-        const under = game.stage.project(add(b.pos, [0, -b.radius, 0]));
-        const y = Math.max(at.y + 9, (under?.y ?? at.y) + 7);
-        if (out.some((o) => Math.abs(o.x - at.x) < 58 && Math.abs(o.y - y) < 16)) continue;
-        out.push({ id: b.id, name: b.name, x: at.x, y });
-      }
+      const out = hidden ? [] : labelsOf(game, game.stage.layers.names);
       if (out.length || labels.length) labels = out;
     };
     name();
@@ -111,7 +114,7 @@
 
 <svelte:window onkeydown={keys} />
 
-<div class="names" aria-hidden="true">{#each labels as l (l.id)}<span class="narrow" style:transform="translate({l.x}px, {l.y}px) translateX(-50%)">{l.name}</span>{/each}</div>
+<div class="names" aria-hidden="true">{#each labels as l (l.id)}<span class={['narrow', l.sort]} style:transform="translate({l.x}px, {l.y}px) translateX(-50%)">{l.name}</span>{/each}</div>
 
 {#if hidden}
   <button class="round back" onclick={() => (hidden = false)} aria-label="Show the controls"><Icon name="eye" /></button>
@@ -129,16 +132,7 @@
           <span class="more"><Icon name={open === 'body' ? 'close' : 'sliders'} size={20} /></span>
         </button>
         {#if open === 'body'}
-          <div class="sliders">
-            {#if b.kind === 'rock'}
-              <p class="crust num">Crust {Math.max(0, Math.round(b.integrity * 100))}%</p>
-              <Slider label="Water" value={b.water} min={0} max={1} show="{Math.round(b.water * 100)}%" change={(v) => edit((o) => (o.water = v))} />
-              <Slider label="Air" value={b.air} min={0} max={1} show="{Math.round(b.air * 100)}%" change={(v) => edit((o) => (o.air = v))} />
-              <Slider label="Heat" value={b.warmth} min={-240} max={1500} show="{b.warmth > 0 ? '+' : ''}{Math.round(b.warmth)}°" change={(v) => edit((o) => (o.warmth = v))} />
-            {/if}
-            {#if b.kind !== 'hole'}<Slider label="Spin" value={b.spin} min={-1.2} max={1.2} show="{(b.spin / 0.07).toFixed(1)}×" change={(v) => edit((o) => (o.spin = v))} />{/if}
-            <Slider label="Gravity" value={Math.log2(b.mass / usualMass(b))} min={-4} max={4} show="{(b.mass / usualMass(b)).toFixed(b.mass < usualMass(b) ? 2 : 1)}×" change={(v) => edit((o) => (o.mass = usualMass(o) * 2 ** v))} />
-          </div>
+          <About {game} {tick} touched={() => tick++} />
         {/if}
       </div>
     {:else}<span></span>{/if}
@@ -147,6 +141,11 @@
       <button class="round" onclick={() => { if (game.past !== null) game.resume(); else game.paused = !game.paused; tick++; }} aria-label={view.paused || view.past !== null ? 'Carry on' : 'Pause'}><Icon name={view.paused || view.past !== null ? 'play' : 'pause'} /></button>
       <button class="round speed num" disabled={view.past !== null} onclick={() => game.setSpeed((view.speed + 1) % 4)} aria-label="Speed: {SPEEDS[view.speed]}">{SPEEDS[view.speed]}</button>
       <button class="round" onclick={() => { if (game.past !== null) game.resume(); open = 'menu'; }} aria-label="Menu"><Icon name="menu" /></button>
+      <div class="side">
+        <button class="round" onclick={() => (open = 'places')} aria-label="Go to a world"><Icon name="places" /></button>
+        {#if view.earth}<button class="round" onclick={() => (open = 'earth')} aria-label="Countries of the Earth"><Icon name="globe" /></button>{/if}
+        <button class="round" onclick={() => (open = 'goals')} aria-label="Things to try"><Icon name="flag" /></button>
+      </div>
     </div>
   </header>
 
@@ -159,12 +158,21 @@
         <div class="line"><span class="num">{Math.round(view.end - view.past)} seconds back</span><button class="solid" onclick={goBack}>Go on from here</button></div>
       </div>
     {:else}
+      {#if view.here}
+        <div class="land">
+          <p class="wide">{view.here.name}</p>
+          <button class="shut" onclick={() => { game.leave(); tick++; }} aria-label="Close {view.here.name}"><Icon name="close" size={18} /></button>
+          <p class="num">{view.here.people} {view.here.lost > 0.005 ? `of ${view.here.was}` : 'people'}{#if view.here.lost > 0.005}{' '}<b>−{(view.here.lost * 100).toFixed(view.here.lost < 0.1 ? 1 : 0)}%</b>{/if}</p>
+          <p class="num dim">{#if view.here.capital && view.here.capital !== view.here.name}{`${view.here.capital}, `}{/if}{view.here.area}{#if view.here.dense}, {view.here.dense.toLocaleString('en')} per km²{/if}</p>
+        </div>
+      {/if}
       {#if view.tool}
         <div class="using">
           <p>{view.tool.hint}</p>
+          {#if view.tool.sorts}<div class="sorts">{#each view.tool.sorts as [id, name] (id)}<button aria-pressed={view.sort === id} onclick={() => { game.sorts[view.tool!.id] = id; tick++; }}>{name}</button>{/each}</div>{/if}
           {#if view.tool.size}
             {let s = $derived(view.tool.size)}
-            <Slider label="Size" value={Math.log(view.amount)} min={Math.log(s[0])} max={Math.log(s[2])} change={(v) => { game.sizes[view.tool!.id] = Math.exp(v); tick++; }} />
+            <Slider label="Size" value={Math.log(view.amount)} min={Math.log(s[0])} max={Math.log(s[2])} show={ROCKS.includes(view.tool.id) ? km(view.amount) : undefined} change={(v) => { game.sizes[view.tool!.id] = Math.exp(v); tick++; }} />
           {/if}
         </div>
       {:else if view.empty}<div class="using"><p>Nothing here yet. Pick something under Make.</p></div>{/if}
@@ -180,11 +188,16 @@
   </footer>
 {/if}
 
+{#if open === 'places'}<Places {game} {tick} close={() => (open = 'none')} />{:else if open === 'earth'}<Earth {game} {tick} close={() => (open = 'none')} />{:else if open === 'goals'}<Goals {game} {tick} close={() => (open = 'none')} />{/if}
 {#if open === 'menu'}<Worlds {game} {saves} {sound} {say} close={() => { open = 'none'; }} {photo} hide={() => { open = 'none'; hidden = true; }} />{/if}
 
 <style>
   .names { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
   .names span { position: absolute; left: 0; top: 0; font-size: 13px; color: var(--ink); text-shadow: 0 1px 3px #000, 0 0 6px #000; white-space: nowrap; }
+  .names .country { font-size: 12px; font-weight: 640; letter-spacing: 0.06em; font-stretch: 88%; opacity: 0.88; }
+  .names .city, .names .capital { font-size: 12px; padding-top: 7px; }
+  .names .city::before, .names .capital::before { content: ''; position: absolute; left: 50%; top: 0; width: 5px; height: 5px; margin-left: -2.500px; background: var(--ink); border-radius: 50%; box-shadow: 0 0 3px #000; }
+  .names .capital::before { border-radius: 0; background: var(--hot); }
   header { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: calc(env(safe-area-inset-left) + 10px); right: calc(env(safe-area-inset-right) + 10px); display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; pointer-events: none; }
   header > * { pointer-events: auto; }
   .body { background: var(--ground); border-radius: 6px; min-width: 0; max-width: 320px; }
@@ -194,9 +207,16 @@
   .name { display: block; font-size: 17px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .facts { color: var(--dim); font-size: 13px; }
   .more { color: var(--dim); }
-  .sliders { padding: 4px 14px 12px; border-top: 1px solid var(--line); }
-  .crust { padding: 8px 0 2px; color: var(--dim); }
-  .time { display: flex; background: var(--ground); border-radius: 6px; flex: none; }
+  .time { display: flex; background: var(--ground); border-radius: 6px; flex: none; position: relative; }
+  .side { position: absolute; right: 0; top: 52px; background: var(--ground); border-radius: 6px; }
+  .land { position: relative; width: min(100% - 20px, 420px); margin-bottom: 8px; background: var(--ground); border-radius: 6px; padding: 9px 48px 10px 14px; }
+  .land .wide { font-size: 17px; line-height: 1.25; }
+  .land b { color: var(--hot); font-weight: 640; }
+  .dim { color: var(--dim); font-size: 13px; }
+  .shut { position: absolute; right: 2px; top: 2px; width: 44px; height: 44px; display: grid; place-items: center; color: var(--dim); }
+  .sorts { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 4px; }
+  .sorts button { flex: none; padding: 0 11px; min-height: 38px; background: var(--raised); border-radius: 4px; }
+  .sorts button[aria-pressed='true'] { background: var(--ink); color: var(--ground); }
   .round { width: 46px; height: 46px; display: grid; place-items: center; border-radius: 6px; transition: background 0.2s var(--ease); }
   .round.on { background: var(--hot); color: var(--on-hot); }
   .speed { font-weight: 640; font-stretch: 86%; }

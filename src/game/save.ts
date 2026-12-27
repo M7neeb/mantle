@@ -1,5 +1,6 @@
 import type { Body } from '../sim/body';
 import { World, type Frame } from '../sim/world';
+import { atlas } from '../render/atlas';
 import type { Game } from './game';
 
 export const VERSION = 1;
@@ -104,6 +105,7 @@ export class Saves {
     if (!s) return false;
     const world = new World();
     world.restore(s.frame);
+    await atlas.load(world.bodies.flatMap((b) => b.real ?? []));
     const ground = await Promise.all(Object.entries(s.ground).map(async ([k, g]) => [Number(k), g, await unpress(g)] as const));
     this.game.begin(world, s.focus);
     this.ground.clear();

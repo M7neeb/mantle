@@ -8,11 +8,12 @@ const base = () => ({ glslVersion: THREE.GLSL3, defines: defines(), vertexShader
 export function gasLook(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     ...base(),
-    uniforms: { ...uniforms(), ...lightUniforms(), at: { value: 1 }, tint: { value: new THREE.Vector3() }, seed: { value: 0 }, scars: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, heat: { value: 0 } },
+    uniforms: { ...uniforms(), ...lightUniforms(), at: { value: 1 }, tint: { value: new THREE.Vector3() }, seed: { value: 0 }, photo: { value: null }, real: { value: 0 }, scars: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, heat: { value: 0 } },
     fragmentShader: /* glsl */ `
 in vec3 vP; out vec4 color;
 uniform vec3 eye, tint;
-uniform float seed, heat;
+uniform float seed, heat, real;
+uniform sampler2D photo;
 uniform vec4 scars[8]; // where, and how fresh times how large
 ${NOISE}${LIGHT}
 vec3 shifted(vec3 c, float by) { float co = cos(by), si = sin(by); vec3 k = vec3(.57735); return max(c * co + cross(k, c) * si + k * dot(k, c) * (1. - co), 0.); }
@@ -44,6 +45,11 @@ void main() {
   k = mix(k, cool * .75, smoothstep(.55, .95, abs(p.y) + bend.x * .3) * .8);
   k *= .72 + .62 * streak;
   k = mix(k, mix(vec3(.95, .36, .16), shifted(tint, -.5), .3) * (.7 + .3 * spiral) + cream * smoothstep(.05, .0, storm) * .4, in_ * .92);
+  if (real > .5) {
+    // The bands of the photograph, stirred a little so that they move.
+    vec3 at = normalize(p + bend * vec3(.035, .012, .035) + curl.xyx * vec3(.022, .009, .022) + vec3(0., .0, sin(time * .05 + p.y * 40.) * .002));
+    k = sqrt(textureLod(photo, globe(at), clamp(log2(length(vP - eye) * pixel / max(.12, view) * 326.), 0., 7.)).rgb) * mix(vec3(1.), tint / max(tint.r, max(tint.g, tint.b)), .25) * (.86 + .28 * streak);
+  }
   k = mix(k, vec3(.06, .035, .03), dark * .85);
   vec3 out_ = vec3(0.);
   k *= k * 1.15;

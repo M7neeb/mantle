@@ -4,8 +4,10 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { makeBody, type Biome, type Body } from '../sim/body';
-import { add, clamp, dot, len, mix, mul, sub, toLocal, unit, type V3 } from '../sim/vec';
-import type { World } from '../sim/world';
+import { add, clamp, dot, len, mix, mul, sub, toLocal, toWorld, unit, type V3 } from '../sim/vec';
+import { shaded, SHIELD, type World } from '../sim/world';
+import { atlas } from './atlas';
+import { beltMesh, borderLines, saucers, shieldLook, type Saucer } from './craft';
 import { Effects } from './effects';
 import { noiseTexture, quality, shared } from './glsl';
 import { gasLook, holeLook, ringLook, skyLook, starLook } from './heavens';
@@ -13,11 +15,18 @@ import { ball, planetLook, type LightUniforms } from './planet';
 import { Wreck } from './shatter';
 import { Painter, seaLevel, sizes, Surface } from './surface';
 
-interface Visual { group: THREE.Group; looks: THREE.ShaderMaterial[]; body?: THREE.Mesh; clouds?: THREE.Mesh; air?: THREE.Mesh; ring?: THREE.Mesh; surface?: Surface; level: number }
+interface Visual { group: THREE.Group; looks: THREE.ShaderMaterial[]; body?: THREE.Mesh; clouds?: THREE.Mesh; air?: THREE.Mesh; ring?: THREE.Mesh; surface?: Surface; level: number; belts: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>[]; dome?: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; borders?: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial> }
 export interface Hit { body: Body; local: V3; world: V3; away: number }
 
 const AIR: Record<Biome, V3> = { earth: [0.24, 0.54, 1], desert: [0.95, 0.6, 0.36], ice: [0.5, 0.78, 1], lava: [0.9, 0.36, 0.14], bare: [0.6, 0.7, 0.9] };
 const BIOMES: Biome[] = ['earth', 'desert', 'ice', 'lava', 'bare'];
+/** How long a hurricane lasts in seconds, and how fast a tsunami runs in radians a second. */
+export const STORM = 40, WAVE = 0.17;
+/** Hurricanes drift west and away from the equator. */
+export function stormAt(s: { at: V3; time: number }, now: number): V3 {
+  const t = Math.max(0, now - s.time), a = Math.atan2(s.at[2], s.at[0]) + t * 0.016, up = Math.asin(clamp(s.at[1], -1, 1)), b = clamp(up + (up < 0 ? -1 : 1) * t * 0.007, -1.2, 1.2);
+  return [Math.cos(a) * Math.cos(b), Math.sin(b), Math.sin(a) * Math.cos(b)];
+}
 const Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 
 export class Stage {
@@ -33,7 +42,18 @@ export class Stage {
   wantYaw = 0.6; wantPitch = 0.32; wantDist = 8;
   shake = 0;
   flash = 0;
+  /** What the map of the Earth shows. */
+  layers = { borders: true, names: true, noon: false };
+  /** Number of the country that is lit up. */
+  chosen = 0;
+  /** A place on the globe in view that the camera stays above. */
+  above: V3 | null = null;
+  /** Where rocks struck a shield: body, direction and time. */
+  blocked: { body: number; at: V3; time: number }[] = [];
+  private visitors = saucers();
+  private noon = 0;
   private slide: V3 = [0, 0, 0];
+  private pace = 3.2;
   private going: V3 = [0, 0, 0];
   /** Ground read from a save, waiting for its body to be drawn. */
   readonly waiting = new Map<number, { data: [Uint16Array, Uint16Array]; width: number }>();
@@ -78,7 +98,7 @@ export class Stage {
     this.rocks = this.makeRocks();
     this.path = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(240 * 3), 3)), new THREE.LineBasicMaterial({ color: 0xff7a3c, transparent: true, opacity: 0.9, depthTest: false }));
     this.path.visible = false; this.path.frustumCulled = false;
-    this.scene.add(this.rocks, this.path);
+    this.scene.add(this.rocks, this.path, this.visitors);
     this.composer = new EffectComposer(this.gl, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: soft ? 0 : quality.phone ? 2 : 4 }));
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.2, 0.55, 0.95);
@@ -96,13 +116,16 @@ export class Stage {
     this.painter.begin(s, b); this.painter.paint(s, b, { at: [1, 0, 0], size: 0.1, shape: 'soft' }); this.painter.age(s, b, 0.1);
     this.wreck = new Wreck(looks.ground, 0, [0, 0, 0], [0, 0, 0], 1e-4, [1, 0, 0], 1, 1, s.maps);
     this.wreck.update(1);
-    const gas = gasLook(), star = starLook(), rest = [looks.ground, looks.clouds, looks.air, gas, star.face, star.flames, holeLook(this.steps), ringLook()].map((m) => { const o = new THREE.Mesh(this.balls[2], m); o.scale.setScalar(1e-4); o.frustumCulled = false; return o; });
+    const gas = gasLook(), star = starLook(), rest = [looks.ground, looks.clouds, looks.air, gas, star.face, star.flames, holeLook(this.steps), ringLook(), shieldLook()].map((m) => { const o = new THREE.Mesh(this.balls[2], m); o.scale.setScalar(1e-4); o.frustumCulled = false; return o; });
     this.camera.position.set(0, 0, 5); this.camera.updateMatrixWorld();
+    const small = (['rocks', 'satellites', 'mirrors'] as const).map((kind) => beltMesh({ kind, r: 1e-4, wide: 0, count: 2, seed: 1 }, 1)), lines = borderLines({ countries: [], cities: [], borders: [[0, 0, 1, 1]] });
+    lines.scale.setScalar(1e-4); lines.material.uniforms.mapA.value = s.maps.textures[0]; rest.push(...small, lines as unknown as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>);
+    this.visitors.count = 1; this.visitors.setMatrixAt(0, new THREE.Matrix4().makeScale(1e-4, 1e-4, 1e-4));
     this.scene.add(this.wreck.mesh, ...rest); this.effects.show(true); this.rocks.count = 1; this.path.visible = true;
     this.composer.render(0);
     // Reading a point back waits until the card is really done.
     this.gl.getContext().readPixels(0, 0, 1, 1, 0x1908, 0x1401, new Uint8Array(4));
-    this.scene.remove(this.wreck.mesh, ...rest); this.effects.show(false); this.path.visible = false;
+    this.visitors.count = 0; this.scene.remove(this.wreck.mesh, ...rest); this.effects.show(false); this.path.visible = false;
     this.gl.setPixelRatio(w); this.resize();
   }
   /** Kept for good: the card forgets a shader when nothing uses it. */
@@ -147,7 +170,7 @@ export class Stage {
   // ---- bodies -------------------------------------------------------------
 
   private make(b: Body): Visual {
-    const group = new THREE.Group(), v: Visual = { group, looks: [], level: -1 };
+    const group = new THREE.Group(), v: Visual = { group, looks: [], level: -1, belts: [] };
     if (b.kind === 'rock') {
       const l = planetLook(), size = sizes();
       v.looks = [l.ground, l.clouds, l.air];
@@ -155,7 +178,10 @@ export class Stage {
       v.clouds = new THREE.Mesh(this.balls[1], l.clouds); v.air = new THREE.Mesh(this.balls[2], l.air);
       v.clouds.renderOrder = 2; v.air.renderOrder = 3;
       group.add(v.body, v.clouds, v.air);
-      v.surface = new Surface(b.id === this.focus ? size.near : b.moon ? size.moon : size.far);
+      const cap = atlas.get(b.real)?.cap;
+      // A measured world keeps the size of its map, near or far.
+      v.surface = new Surface(cap ? cap.image.width : b.id === this.focus ? size.near : b.moon ? size.moon : size.far);
+      if (cap) v.surface.real = b.real;
       const was = this.kept.filter((k) => k.id === b.id && k.time >= shared.time.value)[0];
       const saved = this.waiting.get(b.id);
       if (saved) { this.painter.load(v.surface, saved.data, saved.width); this.waiting.delete(b.id); }
@@ -169,6 +195,7 @@ export class Stage {
     } else {
       const m = holeLook(this.steps); v.looks = [m]; v.body = new THREE.Mesh(this.balls[2], m); v.body.renderOrder = 1; group.add(v.body);
     }
+    if (b.real === 'earth' && atlas.earth && v.surface) { v.borders = borderLines(atlas.earth); group.add(v.borders); }
     if (b.kind === 'rock' || b.kind === 'gas') { const m = ringLook(); v.looks.push(m); v.ring = new THREE.Mesh(this.flat, m); v.ring.renderOrder = 2; group.add(v.ring); }
     this.scene.add(group);
     this.visuals.set(b.id, v);
@@ -178,6 +205,7 @@ export class Stage {
   private drop(id: number, v: Visual): void {
     this.scene.remove(v.group);
     for (const m of v.looks) m.dispose();
+    for (const o of [...v.belts, v.borders]) if (o) { this.scene.remove(o); o.geometry.dispose(); o.material.dispose(); }
     v.surface?.dispose();
     this.visuals.delete(id);
   }
@@ -189,7 +217,7 @@ export class Stage {
     for (const [id, v] of [...this.visuals]) this.drop(id, v);
     for (const w of this.wrecks) { this.scene.remove(w.mesh); w.dispose(); }
     for (const k of this.kept) k.maps.dispose();
-    this.wrecks = []; this.kept = []; this.keptAt.clear(); this.going = [0, 0, 0]; this.waiting.clear();
+    this.wrecks = []; this.kept = []; this.keptAt.clear(); this.going = [0, 0, 0]; this.waiting.clear(); this.blocked = []; this.above = null; this.chosen = 0;
     this.effects.forget(-1e7);
   }
 
@@ -200,7 +228,7 @@ export class Stage {
     const s = this.surface(id);
     if (!s || (!always && now - (this.keptAt.get(id) ?? -99) < 1.5)) return;
     this.keptAt.set(id, now);
-    this.kept.push({ id, time: now, maps: this.painter.duplicate(s.maps, Math.min(s.width, quality.phone ? 512 : 1024)) });
+    this.kept.push({ id, time: now, maps: this.painter.keep(s, quality.phone ? 512 : 1024) });
     const most = quality.phone ? 14 : 30;
     while (this.kept.length > most || (this.kept.length && now - this.kept[0].time > 62)) this.kept.shift()!.maps.dispose();
   }
@@ -221,17 +249,24 @@ export class Stage {
     this.kept = this.kept.filter((k) => { if (k.time > time) k.maps.dispose(); return k.time <= time; });
     this.keptAt.clear();
     this.wrecks = this.wrecks.filter((w) => { if (w.born > time) { this.scene.remove(w.mesh); w.dispose(); } return w.born <= time; });
+    this.blocked = this.blocked.filter((h) => h.time <= time);
     this.effects.forget(time);
   }
 
-  shatter(b: Body, dir: V3, force: number, now: number): void {
+  shatter(b: Body, dir: V3, force: number, now: number, cut = false): void {
     const v = this.visuals.get(b.id);
     if (!v?.surface) return;
     this.remember(b.id, now, true);
-    const w = new Wreck(v.looks[0], now, [...b.pos], [...b.vel], b.radius, toLocal(dir, b.tilt, b.angle), force, b.seed, this.painter.duplicate(v.surface.maps, Math.min(1024, v.surface.width)));
+    const w = new Wreck(v.looks[0], now, [...b.pos], [...b.vel], b.radius, toLocal(dir, b.tilt, b.angle), force, b.seed, this.painter.duplicate(v.surface.maps, Math.min(1024, v.surface.width)), cut ? toLocal(this.across(dir), b.tilt, b.angle) : undefined);
     w.mesh.quaternion.copy(this.turned(b));
     this.wrecks.push(w); this.scene.add(w.mesh);
     if (this.wrecks.length > 5) { const old = this.wrecks.shift()!; this.scene.remove(old.mesh); old.dispose(); }
+  }
+
+  /** The way a cut opens: to the side of the screen, square to the blow. */
+  private across(dir: V3): V3 {
+    const side = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion), d = new THREE.Vector3(...dir);
+    return side.addScaledVector(d, -side.dot(d)).normalize().toArray() as V3;
   }
 
   private turned(b: Body): THREE.Quaternion {
@@ -243,7 +278,10 @@ export class Stage {
   /** Moves over to a body without a jump. */
   look(b: Body, dist?: number): void {
     const from = this.origin;
+    if (this.focus !== b.id) { this.above = null; this.chosen = 0; }
     this.slide = sub(from, b.pos);
+    // However far it is, the trip takes about two seconds.
+    this.pace = Math.max(3.2, Math.log(len(this.slide) / (b.radius * 0.03) + 1) / 1.9);
     if (this.focus !== b.id) {
       const old = this.surface(this.focus);
       if (old) this.painter.resize(old, sizes().far);
@@ -256,11 +294,22 @@ export class Stage {
 
   private aim(world: World, dt: number, past: number): void {
     const b = world.get(this.focus), ease = 1 - Math.exp(-dt * 7);
-    if (b) { this.slide = mul(this.slide, Math.exp(-dt * 3.2)); this.origin = add(b.pos, this.slide); this.going = [...b.vel]; }
+    if (b) { this.slide = mul(this.slide, Math.exp(-dt * this.pace)); this.origin = add(b.pos, this.slide); this.going = [...b.vel]; }
     // When the world in view breaks, stay with what is left of it.
     else this.origin = add(this.origin, mul(this.going, past));
     const least = b ? b.radius * (b.kind === 'hole' ? 2.4 : b.kind === 'star' ? 1.5 : 1.16) : 2;
     this.wantDist = clamp(this.wantDist, least, 2400);
+    if (b && this.above) {
+      const d = toWorld(this.above, b.tilt, b.angle), turn = Math.PI * 2, want = Math.atan2(d[0], d[2]);
+      this.wantYaw += ((((want - this.wantYaw) % turn) + turn * 1.5) % turn) - turn / 2;
+      // The land stands higher than the controls on a phone, so look a little below it.
+      this.wantPitch = Math.asin(clamp(d[1], -1, 1));
+    } else if (b && b.kind === 'rock' && this.dist < b.radius * 2.6) {
+      // Close to the ground you turn with it.
+      const by = b.spin * past * clamp((2.6 - this.dist / b.radius) * 1.4); this.wantYaw += by; this.yaw += by;
+    }
+    // A country that is visited at night gets some light.
+    this.noon = mix(this.noon, this.layers.noon ? 1 : this.above && this.chosen ? 0.4 : 0, ease);
     this.wantPitch = clamp(this.wantPitch, -1.5, 1.5);
     this.yaw += (this.wantYaw - this.yaw) * ease; this.pitch += (this.wantPitch - this.pitch) * ease;
     this.dist *= (this.wantDist / this.dist) ** ease;
@@ -306,6 +355,12 @@ export class Stage {
     return world.bodies.some((o) => { if (o === b) return false; const c = sub(o.pos, from), along = dot(c, dir); return along > 0 && along < far && len(sub(mul(dir, along), c)) < o.radius; });
   }
 
+  /** True when a place is not behind the globe it belongs to. */
+  inSight(at: V3, b: Body): boolean {
+    const from = add(this.origin, this.camera.position.toArray() as V3), to = sub(at, from), far = len(to), dir = unit(to), c = sub(b.pos, from), along = dot(c, dir);
+    return along > far || len(sub(mul(dir, along), c)) > b.radius;
+  }
+
   /** The place on the plane of the orbits under a point of the screen. */
   plane(x: number, y: number, height = 0): V3 | undefined {
     const { from, dir } = this.ray(x, y), t = (height - from[1]) / dir[1];
@@ -327,7 +382,7 @@ export class Stage {
 
   private light(b: Body, v: Visual, world: World): void {
     const local = (w: V3) => mul(toLocal(w, b.tilt, b.angle), 1 / b.radius), eye = add(this.origin, this.camera.position.toArray() as V3);
-    const stars = world.bodies.filter((s) => s.kind === 'star' && s !== b).map((s) => ({ s, d: Math.max(1, len(sub(s.pos, b.pos))) })).map((o) => ({ ...o, flux: (o.s.lum * 12100) / (o.d * o.d) })).sort((p, q) => q.flux - p.flux).slice(0, 2);
+    const stars = world.bodies.filter((s) => s.kind === 'star' && s !== b).map((s) => ({ s, d: Math.max(1, len(sub(s.pos, b.pos))) })).map((o) => ({ ...o, flux: (o.s.lum * (1 - shaded(o.s)) * 12100) / (o.d * o.d) })).sort((p, q) => q.flux - p.flux).slice(0, 2);
     const eyeL = local(sub(eye, b.pos));
     for (const m of v.looks) {
       (m.uniforms.eye?.value as THREE.Vector3 | undefined)?.set(...eyeL);
@@ -358,23 +413,69 @@ export class Stage {
     v.group.scale.setScalar(b.radius);
     const away = v.group.position.distanceTo(this.camera.position), tall = b.radius / (away * this.pixel()), level = tall > 130 ? 0 : tall > 16 ? 1 : 2;
     if (level !== v.level && v.body && b.kind !== 'hole') { v.level = level; v.body.geometry = this.balls[level]; if (v.clouds) v.clouds.geometry = this.balls[Math.max(1, level)]; }
-    if (v.ring) v.ring.visible = b.ring > 0.01;
+    if (v.ring) { v.ring.visible = b.ring > 0.01; (v.ring.material as THREE.ShaderMaterial).uniforms.tint.value.set(...(b.ringTint ?? [0.8, 0.7, 0.6])); }
     this.light(b, v, world);
     const u = v.looks[0].uniforms;
     if (v.surface) {
       const wet = clamp(b.water * 1.6) * clamp(1 - Math.max(0, b.temp - 60) / 80), s = v.surface;
       u.mapA.value = s.maps.textures[0]; u.mapB.value = s.maps.textures[1];
       u.sea.value = seaLevel(b.water); u.texel.value = (2 * Math.PI) / s.width; u.air.value = b.air; u.temp.value = b.temp; u.biome.value = BIOMES.indexOf(b.biome);
-      u.tint.value.set(...b.tint); u.airTint.value.set(...AIR[b.biome]); u.dust.value = clamp(b.dust); u.drift.value = (now * 0.007) % (Math.PI * 2);
-      u.cover.value = b.air < 0.03 ? 0 : clamp(b.air * (0.15 + wet) * 1.25 + b.dust * 0.7 + (b.biome === 'lava' ? 0.25 : 0));
-      v.clouds!.visible = u.cover.value > 0.02 && level < 2; v.air!.visible = b.air > 0.02;
+      u.tint.value.set(...b.tint); u.airTint.value.set(...(b.sky ?? AIR[b.biome])); u.fleece.value.set(...(b.clouds ?? [1, 1, 1])); u.dust.value = clamp(b.dust); u.drift.value = (now * 0.007) % (Math.PI * 2);
+      u.cover.value = b.air < 0.03 ? 0 : clamp((b.air * (0.15 + wet + Math.max(0, b.air - 0.75) * 1.2) * (b.real === 'earth' ? 0.95 : 1.25) + (b.biome === 'lava' ? 0.25 : 0)) * b.cloudy, 0, 1.6) + b.dust * 0.7;
+      const chart = atlas.get(b.real);
+      u.cap.value = chart?.cap ?? null; u.photo.value = chart?.photo ?? null; u.real.value = chart?.cap ? 1 : 0; u.wide.value = chart?.wide ?? 1; u.ids.value = atlas.ids ?? null;
+      u.chosen.value = b.real === 'earth' && b.id === this.focus && atlas.ids ? this.chosen : 0; u.noon.value = b.id === this.focus ? this.noon : 0;
+      u.dye.value.set(...(b.dye ?? [0, 0, 0]), b.dye ? 1 : 0); u.brine.value.set(...(b.sea ?? [0, 0, 0]), b.sea ? 1 : 0);
+      for (let i = 0; i < 3; i++) {
+        const o = b.storms[b.storms.length - 1 - i], w = b.waves[b.waves.length - 1 - i], old = o ? now - o.time : -1, run = w ? (now - w.time) * WAVE : -1;
+        if (o && old >= 0 && old < STORM) u.storm.value[i].set(...stormAt(o, now), clamp(old / 2.5) * clamp((STORM - old) / 5)); else u.storm.value[i].w = 0;
+        if (w && run >= 0 && run < 1.5) u.swell.value[i].set(...w.at, Math.max(0.001, run)); else u.swell.value[i].w = 0;
+      }
+      if (v.borders) {
+        v.borders.visible = this.layers.borders && tall > 60; const l = v.borders.material.uniforms;
+        l.mapA.value = s.maps.textures[0]; l.sea.value = u.sea.value; l.strong.value = clamp((tall - 60) / 500) * 0.55; l.eye.value.copy(u.eye.value);
+      }
+      v.clouds!.visible = (u.cover.value > 0.02 || b.storms.some((o) => now >= o.time && now - o.time < STORM)) && level < 2; v.air!.visible = b.air > 0.02;
       // All three share one set of values.
       for (const m of v.looks.slice(1, 3)) for (const k of Object.keys(u)) if (k !== 'at' && m.uniforms[k]) m.uniforms[k].value = u[k].value;
     } else if (b.kind === 'gas') {
-      u.tint.value.set(...b.tint); u.seed.value = b.seed % 40; u.heat.value = clamp((b.temp - 500) / 1500);
+      u.tint.value.set(...b.tint); u.seed.value = b.seed % 40; u.photo.value = atlas.get(b.real)?.photo ?? null; u.real.value = u.photo.value ? 1 : 0; u.heat.value = clamp((b.temp - 500) / 1500);
       (u.scars.value as THREE.Vector4[]).forEach((s, i) => { const o = b.scars[b.scars.length - 1 - i], age = o ? now - o.time : 999; if (o && age >= 0) s.set(o.at[0] * o.size, o.at[1] * o.size, o.at[2] * o.size, Math.max(0, 1 - age / 90)); else s.w = 0; });
     } else if (b.kind === 'star') { for (const m of v.looks) { m.uniforms.tint.value.set(...b.tint); m.uniforms.fury.value = b.scars.reduce((s, o) => s + o.size * Math.exp(-Math.abs(now - o.time) / 2.5), 0); } }
     else { u.fed.value = b.scars.reduce((s, o) => s + o.size * Math.exp(-Math.abs(now - o.time) / 5), 0); (u.turn.value as THREE.Matrix3).setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(v.group.quaternion)); }
+  }
+
+  /** Belts, shields and rings that a body has beside itself. */
+  private extras(b: Body, v: Visual, world: World, now: number): void {
+    const want = b.belts.map((o) => `${o.kind} ${o.seed} ${o.r}`).join();
+    if (v.group.userData.belts !== want) {
+      for (const o of v.belts) { this.scene.remove(o); o.geometry.dispose(); o.material.dispose(); }
+      v.belts = b.belts.map((o) => beltMesh(o, b.mass)); v.group.userData.belts = want;
+      if (v.belts.length) this.scene.add(...v.belts);
+    }
+    const sun = world.bodies.find((s) => s.kind === 'star' && s !== b), pixel = this.pixel();
+    v.belts.forEach((o, i) => {
+      const belt = b.belts[i], u = o.material.uniforms, near = v.group.position.distanceTo(this.camera.position);
+      o.position.copy(v.group.position); o.rotation.z = b.kind === 'star' ? 0 : b.tilt;
+      o.visible = belt.kind !== 'satellites' || (near < belt.r * 40 && b.people > 0);
+      u.pixel.value = pixel; u.light.value = b.kind === 'star' ? Math.min(1.6, b.lum ** 0.3) : sun ? 1 : 0.1;
+      if (b.kind === 'star') u.sun.value.set(0, 0, 0); else if (sun) u.sun.value.set(...sub(sun.pos, b.pos)).applyAxisAngle(Z, -b.tilt);
+    });
+    const hits = this.blocked.filter((h) => h.body === b.id && now - h.time < 2 && now >= h.time).slice(-4), on = b.shield > 0 || hits.length > 0;
+    if (on && !v.dome) { v.dome = new THREE.Mesh(this.balls[2], shieldLook()); v.dome.renderOrder = 4; v.looks.push(v.dome.material); v.group.add(v.dome); }
+    if (!v.dome) return;
+    v.dome.visible = on;
+    const u = v.dome.material.uniforms; u.power.value = b.shield; u.at.value = SHIELD;
+    (u.hits.value as THREE.Vector4[]).forEach((h, i) => { if (hits[i]) h.set(...hits[i].at, now - hits[i].time); else h.w = 99; });
+  }
+
+  /** Shows the visitors where they are now. */
+  fly(list: Saucer[], world: World): void {
+    const q = new THREE.Quaternion(), m = new THREE.Matrix4(), star = world.bodies.find((b) => b.kind === 'star');
+    this.visitors.count = Math.min(40, list.length);
+    list.slice(0, 40).forEach((s, i) => { q.setFromUnitVectors(Y, new THREE.Vector3(...s.up).normalize()); this.visitors.setMatrixAt(i, m.compose(new THREE.Vector3(...sub(s.at, this.origin)), q, new THREE.Vector3(s.size, s.size, s.size))); });
+    this.visitors.instanceMatrix.needsUpdate = true;
+    this.visitors.material.uniforms.sun.value.set(...sub(star?.pos ?? [0, 1e5, 0], this.origin));
   }
 
   /** Growth, cooling and weather, for the world in view more often than for the others. */
@@ -399,7 +500,7 @@ export class Stage {
     this.asked++;
     try {
       const s = b && this.surface(b.id);
-      if (s) { const r = await this.painter.survey(s); s.cover = r.cover; s.towns = r.towns; }
+      if (s) { const r = await this.painter.survey(s); s.cover = r.cover; s.towns = r.towns; if (b.real === 'earth' && atlas.census) { s.left = await this.painter.census(s, b); s.people = atlas.census.count(s.left); } }
     } finally { setTimeout(() => { this.busy = false; }, 120); }
   }
 
@@ -449,7 +550,7 @@ export class Stage {
     this.aim(world, real, past);
     this.age(world, past);
     void this.survey(world);
-    for (const b of world.bodies) this.dress(b, this.visuals.get(b.id)!, world, now);
+    for (const b of world.bodies) { const v = this.visuals.get(b.id)!; this.dress(b, v, world, now); this.extras(b, v, world, now); }
     this.wrecks = this.wrecks.filter((w) => {
       const on = w.update(now), t = now - w.born, at = add(w.origin, mul(w.drift, t));
       w.mesh.position.set(...sub(at, this.origin));

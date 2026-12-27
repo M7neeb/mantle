@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { defines, NOISE, uniforms } from './glsl';
 
 /** How far a height pushes the ground, as a share of the radius. Mountains stay low, holes go down to half way. */
-const LIFT = /* glsl */ `float lift(float h) { return h > -.4 ? h * .05 : -.02 + (h + .4) * .12; }`;
+export const LIFT = /* glsl */ `float lift(float h) { return h > -.4 ? h * .05 : -.02 + (h + .4) * .12; }`;
 export const lift = (h: number) => (h > -0.4 ? h * 0.05 : -0.02 + (h + 0.4) * 0.12);
 export const CHUNKS = 48;
 
@@ -64,12 +64,25 @@ float open_(vec3 p, vec3 s) {
 
 export const SKY = /* glsl */ `
 uniform float cover, dust, drift;
+uniform vec4 storm[3]; // where, and how strong
 float skyAt(vec3 p) {
   float c = cos(drift), s = sin(drift);
+  float whirl = 0., hush = 0., bank = 0.;
+  for (int i = 0; i < 3; i++) {
+    if (storm[i].w <= 0.) continue;
+    float far = acos(clamp(dot(p, storm[i].xyz), -1., 1.)) / .24;
+    if (far > 1.) continue;
+    vec3 k = storm[i].xyz, e = normalize(cross(k, vec3(.03, 1., .02))), o = cross(k, e);
+    float turn = atan(dot(p, o), dot(p, e)), arm = sin(turn * 2. * sign(k.y + .001) + log(far + .03) * 7. + time * 1.1) * .5 + .5;
+    float body = smoothstep(1., .25, far + (1. - arm) * .42) * storm[i].w;
+    whirl = max(whirl, body * (.55 + .45 * arm)); bank = max(bank, smoothstep(1., .5, far) * storm[i].w);
+    hush = max(hush, smoothstep(.075, .045, far) * storm[i].w);
+  }
   p = vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
   vec3 bend = vec3(cloud(p * 2.3 + 9.), cloud(p * 2.3 + 31.), cloud(p * 2.3 + 57.)) - .47;
   float k = cloud(p * vec3(2.6, 4.2, 2.6) + bend * 2.6) + (cloud(p * 17. + bend * 5.) - .47) * .2;
-  return smoothstep(.72 - cover * .34, 1.02 - cover * .34, k);
+  float sky = smoothstep(.72 - cover * .34, 1.02 - cover * .34, k);
+  return max(sky * (1. - bank * .8), whirl * (.72 + .5 * (k - .3))) * (1. - hush);
 }`;
 
 const VERTEX = /* glsl */ `
@@ -115,6 +128,10 @@ uniform sampler2D mapA, mapB;
 uniform float sea, texel, air, temp, hit;
 uniform vec3 tint, airTint;
 uniform int biome;
+uniform sampler2D cap, photo, ids;
+uniform float real, wide, chosen, noon;
+uniform vec4 dye, brine; // colours chosen by hand, and whether they are
+uniform vec4 swell[3]; // tsunamis: where, and how far they have run
 ${NOISE}${LIGHT}${SKY}${LIFT}
 float lod;
 vec4 atA(vec3 p) { return textureLod(mapA, globe(p), lod); }
@@ -130,6 +147,7 @@ vec3 inside(vec3 p) {
   return rock * .55 + glowing(hot * .95 + m * .5 * hot + (n - .47) * .8 * hot);
 }
 #endif
+float mineAt(ivec2 i) { return step(abs(texelFetch(ids, ivec2((i.x + 2048) % 2048, clamp(i.y, 0, 1023)), 0).r * 255. - chosen), .5); }
 void main() {
   vec3 n = normalize(vDir), look = normalize(vAt - vEye);
 #ifdef CHUNKS
@@ -168,21 +186,38 @@ void main() {
   else if (biome == 2) soil = mix(vec3(.42, .46, .5), vec3(.7, .76, .8), wetness);
   else if (biome == 3) soil = mix(vec3(.05, .045, .045), vec3(.17, .12, .1), wetness);
   else soil = mix(vec3(.24, .225, .21), vec3(.55, .52, .48), smoothstep(.3, .62, wetness) * .7 + (speck - .5) * .2);
-  vec3 ground = soil * (.8 + .4 * speck);
-  float wood = b.r * (.75 + .5 * noise(n * 130.));
+  vec4 was = vec4(0.);
+  if (real > .5) {
+    // The photograph shows the woods and the ice too, so where those are gone something else has to show.
+    was = textureLod(cap, globe(n), lod);
+    vec3 pic = textureLod(photo, globe(n), clamp(log2(reach / max(.12, view) * wide / 6.2832), 0., 8.)).rgb;
+    vec3 bare = biome == 0 ? soil : rock;
+    float lost = max(clamp((was.g - b.r) / max(.08, was.g), 0., 1.) * step(.05, was.g) * .75, smoothstep(.1, .7, was.a - b.b) * step(.05, was.a));
+    soil = mix(pic, bare, lost);
+  }
+  if (dye.a > 0.) soil = dye.rgb * clamp(dot(soil, vec3(.33)) / (real > .5 ? .22 : .42), .25, 2.2);
+  vec3 ground = soil * mix(.8 + .4 * speck, .92 + .16 * speck, real);
+  float wood = max(0., b.r - was.g) * (.75 + .5 * noise(n * 130.));
   ground = mix(ground, mix(vec3(.035, .11, .035), vec3(.1, .2, .05), wetness) * (.7 + .6 * noise(n * 320.)), clamp(wood * 1.25, 0., 1.));
-  if (wet > 0.) ground = mix(ground, vec3(.78, .68, .46), smoothstep(.022, .003, over) * .75 * (1. - b.b));
-  ground = mix(ground, rock * (.7 + .5 * speck), smoothstep(.03, .16, slope) * .85);
-  ground = mix(ground, rock * 1.05, smoothstep(.24, .36, over) * .7 * float(biome == 0));
+  if (wet > 0.) ground = mix(ground, vec3(.78, .68, .46), smoothstep(.022, .003, over) * .75 * (1. - b.b) * (1. - real * .85));
+  ground = mix(ground, rock * (.7 + .5 * speck), smoothstep(.03, .16, slope) * .85 * (1. - real * .75 * smoothstep(-.4, -.2, h)));
+  ground = mix(ground, rock * 1.05, smoothstep(.24, .36, over) * .7 * float(biome == 0) * (1. - real));
   float streets = max(smoothstep(.1, .03, abs(noise(n * 95.) - .5)), smoothstep(.1, .03, abs(noise(n * 95. + 40.) - .5)));
-  ground = mix(ground, mix(vec3(.36, .35, .34), vec3(.6, .58, .55), speck) * (1. - streets * .4), smoothstep(.06, .5, b.g) * .8);
+  ground = mix(ground, mix(vec3(.36, .35, .34), vec3(.6, .58, .55), speck) * (1. - streets * .4), smoothstep(.06, .5, b.g) * .8 * (1. - real * .72));
   vec3 snow = vec3(.86, .92, 1.) * (.9 + .15 * speck);
-  float white = smoothstep(.25, .7, b.b + (wetness - .47) * .5 + max(0., over - .3) * 2.4 * wet);
+  if (dye.a > 0.) snow = mix(snow, dye.rgb * 1.1, .65);
+  float white = smoothstep(.25, .7, b.b + (wetness - .47) * .5 + max(0., over - .3) * 2.4 * wet * (1. - real));
   // The sea, from the deep to the beach.
   float deep = smoothstep(-.42, 0., over);
   vec3 blue = mix(vec3(.004, .026, .09), vec3(.012, .12, .28), deep);
-  blue = mix(blue, vec3(.05, .42, .46), pow(deep, 9.)) + vec3(.02, .05, .08) * (wetness - .47);
+  blue = mix(blue, vec3(.05, .42, .46), pow(deep, real > .5 ? 34. : 9.) * (1. - real * .45)) + vec3(.02, .05, .08) * (wetness - .47);
+  if (brine.a > 0.) blue = brine.rgb * (.1 + .55 * deep * deep + .5 * pow(deep, 16.));
   ground = mix(ground, blue, water);
+  for (int i = 0; i < 3; i++) if (swell[i].w > 0.) {
+    float off = acos(clamp(dot(n, swell[i].xyz), -1., 1.)) - swell[i].w, weak = smoothstep(1.5, .2, swell[i].w);
+    float crest = exp(-off * off * 2600.) + .35 * exp(-pow(off + .05, 2.) * 1800.);
+    ground = mix(ground, vec3(.75, .85, .88), crest * weak * (.55 + .5 * noise(n * 90.)) * max(water, smoothstep(.05, .02, over) * wet));
+  }
   up = normalize(mix(up, n, water));
   float floe = white * smoothstep(.05, .12, abs(noise(n * 24. + wetness * 3.) - .5) + .06);
   ground = mix(ground, snow, mix(white, floe, water));
@@ -195,6 +230,12 @@ void main() {
   vec3 layer = mix(vec3(.17, .1, .075), vec3(.42, .27, .17), sin(h * 46. + wetness * 9.) * .5 + .5) * (.5 + .8 * speck);
   ground = mix(ground, layer, depth * (1. - water));
 
+  float mine = 0.;
+  if (chosen > 0.) {
+    vec2 at_ = globe(n) * vec2(2048., 1024.) - .5, f = fract(at_); ivec2 i = ivec2(floor(at_));
+    mine = smoothstep(.3, .7, mix(mix(mineAt(i + ivec2(0, 0)), mineAt(i + ivec2(1, 0)), f.x), mix(mineAt(i + ivec2(0, 1)), mineAt(i + ivec2(1, 1)), f.x), f.y)) * smoothstep(-.003, .003, over);
+    ground = mix(ground, ground * 1.25 + vec3(.2, .07, .015), mine * .55);
+  }
   vec3 lit = vec3(0.), haze = vec3(0.);
   float day = 0., cloudShade = 0., thick = min(1., air * 1.4);
   vec3 suns[2] = vec3[2](vSun0, vSun1);
@@ -210,7 +251,7 @@ void main() {
     vec3 sheen = vec3(0.);
     if (water > .01) {
       vec3 wave = normalize(n + (vec3(noise(n * 150. + time * .5), noise(n * 150. + 40. - time * .4), noise(n * 150. + 80.)) - .5) * .05), half_ = normalize(s - look);
-      sheen = vec3(1., .9, .74) * (pow(max(0., dot(wave, half_)), 170.) * 1.5 + pow(max(0., dot(n, half_)), 16.) * .1) * soft * water * (1. - cloudShade * .8);
+      sheen = vec3(1., .9, .74) * (pow(max(0., dot(wave, half_)), 170.) * (1.5 - real) + pow(max(0., dot(n, half_)), 16.) * .1) * soft * water * (1. - cloudShade * .8);
       sheen += airTint * pow(1. - view, 4.) * soft * .7 * thick * water;
     }
     lit += (ground * (lamp * 1.2 * through + airTint * soft * .07 * thick + .0) + sheen * through) * glow[i];
@@ -218,9 +259,10 @@ void main() {
     vec3 a_ = mix(vec3(1., .38, .13), airTint, smoothstep(-.1, .28, d));
     haze += a_ * smoothstep(-.28, .14, d) * free_ * glow[i];
   }
-  vec3 c = lit + ground * vec3(.006, .008, .013);
+  lit += ground * noon * 1.1 * max(.35, dot(up, -look)) * (1. - min(1., day * 1.2));
+  vec3 c = lit + ground * vec3(.006, .008, .013) + vec3(.05, .016, .004) * mine;
   // Lights of the towns.
-  float night = 1. - smoothstep(.02, .3, day), lights = smoothstep(.04, .5, b.g) * (.03 + pow(noise(n * 260.), 6.) * 9. + streets * (.12 + pow(noise(n * 120.), 3.)) * 1.1);
+  float night = 1. - smoothstep(.02, .3, day + max(0., noon - .4)), lights = smoothstep(.04, .5, b.g) * (.03 + pow(noise(n * 260.), 6.) * 9. + streets * (.12 + pow(noise(n * 120.), 3.)) * 1.1);
   c += mix(vec3(1., .62, .26), vec3(1., .86, .62), speck) * lights * night * (1. - water) * (1. - b.a) * .5;
   c += vec3(.35, .5, .05) * smoothstep(.05, .6, b.a) * (.05 + .2 * noise(n * 50. + time * .3)) * night;
   // Heat: a dark crust with bright seams first, then all of it.
@@ -241,8 +283,8 @@ void main() {
 
 const CLOUDS = /* glsl */ `
 in vec3 vDir; out vec4 color;
-uniform vec3 eye, airTint;
-uniform float air, temp;
+uniform vec3 eye, airTint, fleece;
+uniform float air, temp, noon;
 uniform sampler2D mapA;
 ${NOISE}${LIGHT}${SKY}
 void main() {
@@ -260,8 +302,10 @@ void main() {
     float fluff = clamp(.78 + (sky - under) * 1.25, .32, 1.25);
     c += mix(vec3(1., .5, .28), vec3(1.), smoothstep(-.02, .32, d)) * fluff * (max(0., d) * 1.25 + .1 * smoothstep(-.12, .1, d)) * free_ * glow[i];
   }
-  float cell = grain(floor(n * 5.) + floor(time * 1.3)), bolt = step(.985, cell) * pow(fract(time * 1.3), .3) * step(.6, noise(vec3(time * 21., 0., 0.)));
+  vec3 patch_ = n * 5., middle = fract(patch_) - .5;
+  float cell = grain(floor(patch_) + floor(time * 1.3)), bolt = step(.985, cell) * smoothstep(.45, .0, length(middle)) * 2. * pow(fract(time * 1.3), .3) * step(.6, noise(vec3(time * 21., 0., 0.)));
   c += vec3(.6, .7, 1.) * bolt * sky * 1.2 * (1. - smoothstep(0., .3, max(c.r, c.b)));
+  c = c * fleece + fleece * noon * .5 * (1. - min(1., c.r * 2.));
   c = mix(c, c * vec3(.55, .4, .28), dust);
   c += vec3(.008, .01, .014);
   float edge = max(0., dot(n, -look));
@@ -286,7 +330,7 @@ void main() {
   c *= exp(-up * 62.) * .95 + exp(-up * 15.) * .28;
   c = mix(c, c * vec3(1., .6, .35), dust);
   float curtain = smoothstep(.78, .9, abs(n.y)) * exp(-up * 26.) * smoothstep(0., .02, up);
-  c += mix(vec3(.15, 1., .55), vec3(.7, .25, .8), smoothstep(.0, .07, up)) * curtain * pow(noise(n * 24. + vec3(time * .25, 0., 0.)), 2.) * max(0., 1. - lit_);
+  c += mix(vec3(.15, 1., .55), vec3(.7, .25, .8), smoothstep(.0, .07, up)) * curtain * pow(noise(n * 24. + vec3(time * .25, 0., 0.)), 2.) * max(0., 1. - lit_) * smoothstep(0., .25, airTint.b - airTint.r);
   color = vec4(c * min(1., air * 1.6) * smoothstep(.34, .2, up), 1.);
 }`;
 
@@ -298,6 +342,8 @@ export function planetLook(): PlanetLook {
   const u = {
     ...uniforms(), ...lightUniforms(), mapA: { value: null }, mapB: { value: null }, sea: { value: 0 }, texel: { value: 0.003 }, air: { value: 0 }, temp: { value: 0 }, hit: { value: 1 },
     tint: { value: new THREE.Vector3() }, airTint: { value: new THREE.Vector3(0.24, 0.54, 1) }, biome: { value: 0 }, cover: { value: 0 }, dust: { value: 0 }, drift: { value: 0 },
+    cap: { value: null }, photo: { value: null }, ids: { value: null }, real: { value: 0 }, wide: { value: 2048 }, chosen: { value: 0 }, noon: { value: 0 }, dye: { value: new THREE.Vector4() }, brine: { value: new THREE.Vector4() }, fleece: { value: new THREE.Vector3(1, 1, 1) },
+    storm: { value: [0, 1, 2].map(() => new THREE.Vector4()) }, swell: { value: [0, 1, 2].map(() => new THREE.Vector4()) },
   };
   const base = { glslVersion: THREE.GLSL3, defines: defines() };
   return {

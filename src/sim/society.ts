@@ -5,9 +5,9 @@ import { clamp } from './vec';
 export interface Cover { city: number; forest: number; ice: number; plague: number; molten: number }
 
 /** People in billions follow the cities; know-how grows while there are enough of them. */
-export function live(b: Body, cover: Cover, dt: number): void {
-  const want = cover.city * 95;
-  b.people = want < 0.0005 ? 0 : b.people + (want - b.people) * clamp(dt * 1.5);
+export function live(b: Body, cover: Cover, dt: number, counted?: number): void {
+  const want = counted ?? cover.city * 95;
+  b.people = counted !== undefined ? counted : want < 0.0005 ? 0 : b.people + (want - b.people) * clamp(dt * 1.5);
   if (b.people > 0.05) b.tech = clamp(b.tech + dt * 0.004 * Math.sqrt(b.people));
   else b.tech = Math.max(0, b.tech - dt * 0.02);
 }

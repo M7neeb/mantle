@@ -3,6 +3,9 @@ import { random, type V3 } from './vec';
 export type Kind = 'rock' | 'gas' | 'star' | 'hole';
 export type Biome = 'earth' | 'desert' | 'ice' | 'lava' | 'bare';
 
+/** Many small things on circles around a body: rocks, satellites, or mirrors that catch the light of a star. */
+export interface Belt { kind: 'rocks' | 'satellites' | 'mirrors'; r: number; wide: number; count: number; seed: number }
+
 export interface Body {
   id: number;
   name: string;
@@ -36,7 +39,25 @@ export interface Body {
   strain: number;
   /** Dark spots on a gas giant: place on the globe and when it happened. */
   scars: { at: V3; size: number; time: number }[];
+  /** The world whose measured map this body wears, such as 'earth'. */
+  real?: string;
+  /** Colours chosen by hand. Without one the usual colour of the kind is used. */
+  dye?: V3; sky?: V3; sea?: V3; clouds?: V3; ringTint?: V3;
+  /** Times the usual amount of cloud. */
+  cloudy: number;
+  belts: Belt[];
+  /** 1 is a fresh shield, 0 is none. */
+  shield: number;
+  /** Hurricanes: where they began and when. */
+  storms: { at: V3; time: number }[];
+  /** Tsunamis: where they began and when. */
+  waves: { at: V3; time: number }[];
+  /** Grows a tail near a star. */
+  comet?: boolean;
 }
+
+/** What a body has when nothing else was said. Saves from before a property existed get it from here. */
+export const plain = () => ({ cloudy: 1, belts: [] as Belt[], shield: 0, storms: [] as Body['storms'], waves: [] as Body['waves'] });
 
 const NAMES = {
   rock: ['Tellara', 'Oshun', 'Brannoc', 'Veld', 'Kessa', 'Marrow', 'Isolde', 'Tamsin', 'Orrin', 'Halcyon', 'Dunmore', 'Pell', 'Sorrel', 'Ithaca', 'Quill', 'Rusk'],
@@ -81,7 +102,7 @@ export function makeBody(kind: Kind, over: Partial<Body> = {}): Body {
   return {
     id, seed, kind, biome, name: 'Unnamed', moon: false, pos: [0, 0, 0], vel: [0, 0, 0], mass: 1, radius: 1,
     spin: 0.05 + rnd() * 0.05, tilt: rnd() * 0.5, angle: rnd() * 6, integrity: 1, water: 0, air: 0, warmth: 0, temp: 12, dust: 0,
-    ring: 0, tint: kind === 'gas' ? gasTints[Math.floor(rnd() * gasTints.length)] : [0.5, 0.5, 0.5], lum: 0, people: 0, tech: 0, strain: 0, scars: [],
+    ring: 0, tint: kind === 'gas' ? gasTints[Math.floor(rnd() * gasTints.length)] : [0.5, 0.5, 0.5], lum: 0, people: 0, tech: 0, strain: 0, scars: [], ...plain(),
     ...(kind === 'rock' ? BIOME[biome] : {}), ...KIND[kind], ...over,
   };
 }
