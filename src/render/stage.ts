@@ -137,6 +137,18 @@ export class Stage {
     this.visitors.count = 0; this.scene.remove(this.wreck.mesh, ...rest); this.effects.show(false); this.path.visible = false;
     this.gl.setPixelRatio(w); this.resize();
   }
+  /** The same for a scene of its own: everything in it is drawn once, very small, also what is hidden for now. */
+  warmScene(scene: THREE.Scene, camera: THREE.Camera): void {
+    const hidden: THREE.Object3D[] = [], w = this.gl.getPixelRatio();
+    scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+    this.gl.setPixelRatio(0.1); this.composer.setPixelRatio(0.1);
+    this.view.scene = scene; this.view.camera = camera;
+    this.composer.render(0);
+    this.gl.getContext().readPixels(0, 0, 1, 1, 0x1908, 0x1401, new Uint8Array(4));
+    this.view.scene = this.scene; this.view.camera = this.camera;
+    for (const o of hidden) o.visible = false;
+    this.gl.setPixelRatio(w); this.resize();
+  }
   /** Kept for good: the card forgets a shader when nothing uses it. */
   private wreck?: Wreck;
   private get steps(): number { return quality.octaves < 3 ? 40 : quality.phone ? 80 : 130; }

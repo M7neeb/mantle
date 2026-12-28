@@ -61,6 +61,15 @@ test('every bomb and disaster works in a city', async ({ page }) => {
   expect(await page.evaluate(() => ['city', 'tsar'].every((t) => window.mantle.tasks.got.has(t)))).toBe(true);
 });
 
+test('the first of everything in a city does not stop the picture', async ({ page }) => {
+  await open(page); await visit(page, 'Lahore');
+  const count = () => page.evaluate(() => window.mantle.stage.gl.info.programs!.length), ready = await count();
+  // A shader that is built when a bomb goes off freezes the picture at the worst moment.
+  await page.evaluate(() => { const t = window.mantle.town!; for (const [i, id] of ['fatman', 'ray', 'twister', 'flood'].entries()) t.use(id, i - 1, 0); });
+  await clock(page, 7); expect((await town(page)).deeds).toHaveLength(3);
+  expect(await count()).toBe(ready);
+});
+
 test('what happened to a city survives saving, and going back in time undoes it', async ({ page }) => {
   await open(page);
   await visit(page, 'Paris'); await tap(page); await clock(page, 3); const { dead } = await town(page); await page.keyboard.press('Escape');
@@ -98,8 +107,19 @@ test('a real city comes with its real houses and names', async ({ page }) => {
   await open(page, true); await visit(page, 'Paris');
   const l = await page.evaluate(() => { const l = window.mantle.town!.land!; return { real: l.real, houses: l.count, spots: l.spots.length, tiles: l.levels.map((v) => v.at.w) }; });
   expect(l.real).toBe(true); expect(l.houses).toBeGreaterThan(20_000); expect(l.spots).toBeGreaterThan(10); expect(Math.min(...l.tiles)).toBeGreaterThan(12);
-  // Thirty moments of the busiest picture there is.
+});
+
+test('the busiest picture of a real city is quick @alone', async ({ page }) => {
+  test.skip(!!process.env.CI, 'needs a graphics card and the map services');
+  await open(page, true); await visit(page, 'Paris');
   await page.getByRole('button', { name: /^Fat Man/ }).click(); await tap(page); await clock(page, 5);
-  const ms = await page.evaluate(async () => { const g = window.mantle, gl = g.stage.gl.getContext(), px = new Uint8Array(4), t: number[] = []; for (let i = 0; i < 30; i++) { const a = performance.now(); g.frame(1 / 60); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); t.push(performance.now() - a); await new Promise((r) => setTimeout(r)); } return t.sort((a, b) => a - b)[15]; });
-  console.log(`city picture ${ms.toFixed(1)} ms`); expect(ms).toBeLessThan(40);
+  // The game stops drawing by itself and keeps its full sharpness, so each run times the same work.
+  const { ms, size } = await page.evaluate(async () => {
+    const g = window.mantle, gl = g.stage.gl.getContext(), px = new Uint8Array(4), t: number[] = [];
+    window.requestAnimationFrame = () => 0; await new Promise((r) => setTimeout(r, 100));
+    g.stage['scale'] = 1; g.stage['calm'] = 0; g.stage.resize();
+    for (let i = 0; i < 40; i++) { const a = performance.now(); g.frame(0); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); t.push(performance.now() - a); await new Promise((r) => setTimeout(r)); }
+    return { ms: t.slice(10).sort((a, b) => a - b)[15], size: [g.stage.canvas.width, g.stage.canvas.height] };
+  });
+  console.log(`city picture ${ms.toFixed(1)} ms at ${size.join(' x ')}`); expect(ms).toBeLessThan(40);
 });

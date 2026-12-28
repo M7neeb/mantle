@@ -167,7 +167,7 @@ export class Game {
       this.changed();
     };
     this.changed();
-    try { await t.open(); } catch (e) { console.warn(e); if (this.town === t) { this.town = null; t.close(); this.notice('This city could not be opened'); } }
+    try { await t.open(); if (t.scene) this.stage.warmScene(t.scene.scene, t.scene.camera); } catch (e) { console.warn(e); if (this.town === t) { this.town = null; t.close(); this.notice('This city could not be opened'); } }
     this.changed();
   }
 

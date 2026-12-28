@@ -178,7 +178,7 @@ test('two fingers zoom and never draw @phone', async ({ page }, info) => {
   for (const sel of ['.using', '.dock', 'header']) { const b = (await page.locator(sel).boundingBox())!; expect(b.x, sel).toBeGreaterThanOrEqual(0); expect(b.x + b.width, sel).toBeLessThanOrEqual(390.5); }
 });
 
-test('looking from far away is as quick as from close by', async ({ page }) => {
+test('looking from far away is as quick as from close by @alone', async ({ page }) => {
   test.skip(!!process.env.CI, 'needs a graphics card');
   await open(page);
   const cost = (dist: number) => page.evaluate(async (d) => {
@@ -190,7 +190,7 @@ test('looking from far away is as quick as from close by', async ({ page }) => {
   expect(await cost(400)).toBeLessThan(Math.max(25, (await cost(8)) * 2));
 });
 
-test('breaking a world does not stop the picture', async ({ page }) => {
+test('breaking a world does not stop the picture @alone', async ({ page }) => {
   test.skip(!!process.env.CI, 'needs a graphics card');
   await open(page);
   const longest = await page.evaluate(() => new Promise<number>((done) => {
